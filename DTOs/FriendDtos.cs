@@ -6,7 +6,8 @@ public record FriendProfileDto(
     int Level,
     bool IsOnline,
     string Status = "idle", // "idle", "in_match", "offline"
-    string Signature = ""
+    string Signature = "",
+    int AvatarId = 0
 );
 
 public record FriendRequestDto(
@@ -14,7 +15,9 @@ public record FriendRequestDto(
     string SenderPlayerId,
     string SenderUsername,
     int SenderLevel,
-    DateTime CreatedAt
+    DateTime CreatedAt,
+    string Signature = "",
+    int AvatarId = 0
 );
 
 public record SendFriendRequestDto(string TargetUsernameOrId);
@@ -45,5 +48,7 @@ public record SearchPlayerResultDto(
     int Level,
     string Relationship, // "none", "friend", "pending_sent", "pending_received"
     bool IsOnline = false,
-    string Status = "offline"
+    string Status = "offline",
+    string Signature = "",
+    int AvatarId = 0
 );

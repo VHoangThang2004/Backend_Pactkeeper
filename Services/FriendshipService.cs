@@ -82,12 +82,14 @@ public class FriendshipService : IFriendshipService
             string username = "Unknown";
             int level = 1;
             string signature = string.Empty;
+            int avatarId = 0;
 
             if (profileMap.TryGetValue(id, out var profile))
             {
                 username = profile.Username;
                 level = profile.Level;
                 signature = profile.Signature ?? string.Empty;
+                avatarId = profile.AvatarId;
             }
             else if (userMap.TryGetValue(id, out var user))
             {
@@ -103,7 +105,8 @@ public class FriendshipService : IFriendshipService
                 level,
                 isOnline,
                 status,
-                signature
+                signature,
+                avatarId
             ));
         }
 
@@ -134,11 +137,15 @@ public class FriendshipService : IFriendshipService
         {
             string username = "Unknown";
             int level = 1;
+            string signature = string.Empty;
+            int avatarId = 0;
 
             if (senderMap.TryGetValue(req.PlayerId, out var sender))
             {
                 username = sender.Username;
                 level = sender.Level;
+                signature = sender.Signature ?? string.Empty;
+                avatarId = sender.AvatarId;
             }
             else if (userMap.TryGetValue(req.PlayerId, out var user))
             {
@@ -150,7 +157,9 @@ public class FriendshipService : IFriendshipService
                 req.PlayerId,
                 username,
                 level,
-                req.CreatedAt
+                req.CreatedAt,
+                signature,
+                avatarId
             ));
         }
         return result.OrderByDescending(r => r.CreatedAt).ToList();
@@ -323,7 +332,9 @@ public class FriendshipService : IFriendshipService
                 profile.Level,
                 relationshipStatus,
                 isOnline,
-                status
+                status,
+                profile.Signature ?? string.Empty,
+                profile.AvatarId
             ));
         }
 

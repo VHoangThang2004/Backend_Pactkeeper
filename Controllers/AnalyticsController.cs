@@ -1,5 +1,6 @@
 using GameInventoryApi.DTOs;
 using GameInventoryApi.Models;
+using GameInventoryApi.Repositories;
 using GameInventoryApi.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -62,13 +63,23 @@ public class AnalyticsController : ControllerBase
 
     /// <summary>
     /// GET /api/analytics/self-test
-    /// Self-verification endpoint to validate formula calculations, outlier thresholds, and game version updates.
+    /// Development-only self-verification endpoint for Admin to validate telemetry aggregation,
+    /// outlier thresholds, and read-only game version retrieval without leaving test data in MongoDB.
     /// </summary>
     [HttpGet("self-test")]
-    [AllowAnonymous]
-    public async Task<IActionResult> SelfTest([FromServices] IGameVersionService versionService)
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> SelfTest(
+        [FromServices] IGameVersionService versionService,
+        [FromServices] IMongoRepository<MatchUnitTelemetry> telemetryRepo,
+        [FromServices] IHostEnvironment env)
     {
+        if (!env.IsDevelopment())
+        {
+            return NotFound();
+        }
+
         var logs = new List<string>();
+        var seededIds = new List<string>();
         try
         {
             // Seed a self-test telemetry batch with known values
@@ -90,7 +101,11 @@ public class AnalyticsController : ControllerBase
                         new() { PlayerId = "player2", UnitUId = 2, WeaponId = 2, TrinketId = 2, SkillIds = [1002], Survived = (i > 8), DamageDealt = 40 }
                     }
                 };
-                await _analyticsService.RecordTelemetryAsync(t);
+                var saved = await _analyticsService.RecordTelemetryAsync(t);
+                if (!string.IsNullOrEmpty(saved.Id))
+                {
+                    seededIds.Add(saved.Id);
+                }
             }
             logs.Add("Seeded 10 test match telemetry records.");
 
@@ -111,22 +126,11 @@ public class AnalyticsController : ControllerBase
                 throw new Exception($"Unit 2 metrics mismatch: PickCount={u2?.PickCount}, WinRate={u2?.WinRate}, IsOutlier={u2?.IsOutlier}");
             logs.Add($"Unit 2 (WinRate={u2.WinRate:P0}, PickCount={u2.PickCount}, IsOutlier={u2.IsOutlier}) (PASS)");
 
-            // 2. Verify Game Version retrieval and update
-            var initialVer = await versionService.GetVersionConfigAsync();
-            logs.Add($"Initial GameVersion retrieved: {initialVer.LatestVersion} (PASS)");
-
-            var updatedVer = await versionService.UpdateVersionConfigAsync(new UpdateGameVersionDto
-            {
-                LatestVersion = "1.0.1-test",
-                MinSupportedVersion = "1.0.0",
-                DownloadUrl = "https://example.com/client.zip",
-                PatchNotes = "Self-test patch notes."
-            }, "SelfTestAdmin");
-
-            if (updatedVer.LatestVersion != "1.0.1-test") throw new Exception("Version update mismatch");
-            var fetchedVer = await versionService.GetVersionConfigAsync();
-            if (fetchedVer.LatestVersion != "1.0.1-test") throw new Exception("Fetched updated version mismatch");
-            logs.Add($"GameVersion updated and verified: {fetchedVer.LatestVersion} (PASS)");
+            // 2. Verify Game Version retrieval (read-only; never overwrite live GameVersionConfig)
+            var currentVer = await versionService.GetVersionConfigAsync();
+            if (string.IsNullOrWhiteSpace(currentVer.LatestVersion))
+                throw new Exception("Current GameVersion LatestVersion is empty.");
+            logs.Add($"GameVersion read-only check: v{currentVer.LatestVersion} (min v{currentVer.MinSupportedVersion}) (PASS)");
 
             return Ok(new { success = true, logs });
         }
@@ -134,6 +138,20 @@ public class AnalyticsController : ControllerBase
         {
             logs.Add($"FAIL: {ex.Message}");
             return StatusCode(500, new { success = false, error = ex.Message, logs });
+        }
+        finally
+        {
+            foreach (var id in seededIds)
+            {
+                try
+                {
+                    await telemetryRepo.DeleteAsync(id);
+                }
+                catch
+                {
+                    // Best-effort cleanup of self-test telemetry records
+                }
+            }
         }
     }
 }

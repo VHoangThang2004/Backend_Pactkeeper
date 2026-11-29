@@ -23,4 +23,17 @@ public class ActionService(
 
         return action;
     }
+
+    public async Task<List<Action>> GetRecentByPlayerIdAsync(string playerId, int limit = 30, string? actionType = null)
+    {
+        var safeLimit = Math.Clamp(limit, 1, 100);
+        var list = string.IsNullOrWhiteSpace(actionType)
+            ? await repository.GetAllByFilterAsync(a => a.PlayerId == playerId)
+            : await repository.GetAllByFilterAsync(a => a.PlayerId == playerId && a.ActionType == actionType);
+
+        return list
+            .OrderByDescending(a => a.Timestamp)
+            .Take(safeLimit)
+            .ToList();
+    }
 }

@@ -33,3 +33,21 @@ public record RewardRuleDto(
     string Title = "",
     string Description = ""
 );
+
+public record RewardRuleStatsDto(
+    string RuleId,
+    int TotalPlayers,
+    int InProgressCount,
+    int CompletedCount,
+    int ReadyToClaimCount,
+    int ClaimedCount
+);
+
+public record PlayerActionLogDto(
+    string Id,
+    string PlayerId,
+    string ActionType,
+    string ReferenceId,
+    Dictionary<string, object> Facts,
+    DateTime Timestamp
+);

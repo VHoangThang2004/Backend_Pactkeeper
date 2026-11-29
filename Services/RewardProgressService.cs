@@ -10,6 +10,9 @@ public class RewardProgressService(
     IChapterConfigService chapterConfigService,
     IPlayerProfileService profileService) : IRewardProgressService
 {
+    public Task<List<RewardProgress>> GetAllAsync()
+        => progressRepository.GetAllAsync();
+
     public async Task<List<RewardProgress>> GetByPlayerIdAsync(string playerId)
     {
         var progressList = await progressRepository.GetAllByFilterAsync(p => p.PlayerId == playerId);

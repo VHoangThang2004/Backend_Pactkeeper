@@ -1,13 +1,17 @@
 using System.Globalization;
+using GameInventoryApi.Hubs;
 using GameInventoryApi.Models;
 using GameInventoryApi.Repositories;
+using Microsoft.AspNetCore.SignalR;
 using Action = GameInventoryApi.Models.Action;
 
 namespace GameInventoryApi.Services;
 
 public class RewardEvaluationService(
     IMongoRepository<RewardRule> ruleRepository,
-    IMongoRepository<RewardProgress> progressRepository) : IRewardEvaluationService
+    IMongoRepository<RewardProgress> progressRepository,
+    IGameNotificationService gameNotificationService,
+    IHubContext<LobbyHub> lobbyHubContext) : IRewardEvaluationService
 {
     public async Task EvaluateAsync(Action action)
     {
@@ -42,15 +46,62 @@ public class RewardEvaluationService(
             int target = Math.Max(1, rule.TargetCount);
             progress.CurrentCount = Math.Min(progress.CurrentCount + delta, target);
 
+            bool newlyCompleted = false;
             if (progress.CurrentCount >= target)
             {
                 progress.IsCompleted = true;
                 progress.CompletedAt = DateTime.UtcNow;
+                newlyCompleted = true;
 
                 // Reward is granted on claim (see RewardProgressController), not here.
             }
 
             await progressRepository.UpdateAsync(progress.Id, progress);
+
+            if (newlyCompleted)
+            {
+                await NotifyRewardReadyAsync(action.PlayerId, rule, progress);
+            }
+        }
+    }
+
+    private async Task NotifyRewardReadyAsync(string playerId, RewardRule rule, RewardProgress progress)
+    {
+        var displayTitle = !string.IsNullOrWhiteSpace(rule.Title) ? rule.Title : rule.ActionType;
+        var rewardSummary = rule.Reward.Type == RewardType.Gems
+            ? $"{rule.Reward.Amount:N0} Gems"
+            : $"{rule.Reward.Type} reward";
+
+        try
+        {
+            await gameNotificationService.CreateGameNotificationAsync(
+                playerId,
+                "reward",
+                "Quest Completed",
+                $"\"{displayTitle}\" is complete! Visit Quests to claim your {rewardSummary}."
+            );
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[RewardEval] Failed to persist completion notification for {playerId} / rule={rule.Id}: {ex.Message}");
+        }
+
+        try
+        {
+            await lobbyHubContext.Clients.Group(playerId).SendAsync("OnRewardReady", new
+            {
+                progressId = progress.Id,
+                ruleId = rule.Id,
+                title = displayTitle,
+                actionType = rule.ActionType,
+                rewardType = rule.Reward.Type.ToString(),
+                amount = rule.Reward.Amount,
+                completedAt = progress.CompletedAt
+            });
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[RewardEval] Failed to push SignalR OnRewardReady for {playerId} / rule={rule.Id}: {ex.Message}");
         }
     }
 

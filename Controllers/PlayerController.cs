@@ -21,6 +21,7 @@ public class PlayerController : ControllerBase
     private readonly ITeamLoadoutService _teamLoadoutService;
     private readonly IRewardProgressService _rewardProgressService;
     private readonly IRewardRuleService _rewardRuleService;
+    private readonly IActionService _actionService;
     private readonly IUnitDefinitionService _unitDefinitionService;
     private readonly IWeaponDefinitionService _weaponDefinitionService;
     private readonly ITrinketDefinitionService _trinketDefinitionService;
@@ -35,6 +36,7 @@ public class PlayerController : ControllerBase
         ITeamLoadoutService teamLoadoutService,
         IRewardProgressService rewardProgressService,
         IRewardRuleService rewardRuleService,
+        IActionService actionService,
         IUnitDefinitionService unitDefinitionService,
         IWeaponDefinitionService weaponDefinitionService,
         ITrinketDefinitionService trinketDefinitionService)
@@ -48,6 +50,7 @@ public class PlayerController : ControllerBase
         _teamLoadoutService = teamLoadoutService;
         _rewardProgressService = rewardProgressService;
         _rewardRuleService = rewardRuleService;
+        _actionService = actionService;
         _unitDefinitionService = unitDefinitionService;
         _weaponDefinitionService = weaponDefinitionService;
         _trinketDefinitionService = trinketDefinitionService;
@@ -416,7 +419,9 @@ public class PlayerController : ControllerBase
                 .Select(rp =>
                 {
                     ruleMap.TryGetValue(rp.RuleId, out var rule);
-                    var ruleTitle = rule != null ? $"{rule.ActionType} ({rule.TargetCount})" : rp.RuleId;
+                    var ruleTitle = rule != null
+                        ? (!string.IsNullOrWhiteSpace(rule.Title) ? rule.Title : $"{rule.ActionType} ({rule.TargetCount})")
+                        : rp.RuleId;
                     return new AdminRewardProgressDto
                     {
                         Id = rp.Id,
@@ -432,6 +437,33 @@ public class PlayerController : ControllerBase
                 })
                 .ToList()
         });
+    }
+
+    // GET /api/player/{playerId}/actions - Recent player activity logs for quest troubleshooting
+    [HttpGet("{playerId}/actions")]
+    [Authorize(Roles = "Admin,Moderator,Technical Support,Support")]
+    public async Task<ActionResult<List<PlayerActionLogDto>>> GetPlayerActions(
+        string playerId,
+        [FromQuery] int limit = 30,
+        [FromQuery] string? actionType = null)
+    {
+        var (user, profile, resolvedPlayerId) = await ResolveUserAndProfileAsync(playerId);
+        if (user == null && profile == null)
+        {
+            return NotFound(new { message = $"Player '{playerId}' was not found." });
+        }
+
+        var actions = await _actionService.GetRecentByPlayerIdAsync(resolvedPlayerId, limit, actionType);
+        var result = actions.Select(a => new PlayerActionLogDto(
+            a.Id,
+            a.PlayerId,
+            a.ActionType,
+            a.ReferenceId,
+            a.Facts ?? new Dictionary<string, object>(),
+            a.Timestamp
+        )).ToList();
+
+        return Ok(result);
     }
 
     // PUT /api/player/{playerId}/stats - Admin only

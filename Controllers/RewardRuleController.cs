@@ -12,8 +12,48 @@ namespace GameInventoryApi.Controllers;
 public class RewardRuleController : ControllerBase
 {
     private readonly IRewardRuleService _service;
+    private readonly IRewardProgressService _progressService;
 
-    public RewardRuleController(IRewardRuleService service) => _service = service;
+    public RewardRuleController(IRewardRuleService service, IRewardProgressService progressService)
+    {
+        _service = service;
+        _progressService = progressService;
+    }
+
+    // GET /api/rewardrule/stats — per-rule progress/claim funnel stats for operations dashboard
+    [HttpGet("stats")]
+    [Authorize(Roles = "Admin,Moderator")]
+    public async Task<ActionResult<List<RewardRuleStatsDto>>> GetStats()
+    {
+        var rules = await _service.GetAllAsync();
+        var allProgress = await _progressService.GetAllAsync();
+
+        var grouped = allProgress
+            .GroupBy(p => p.RuleId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var stats = rules.Select(rule =>
+        {
+            grouped.TryGetValue(rule.Id, out var list);
+            list ??= [];
+            int total = list.Count;
+            int inProgress = list.Count(p => !p.IsCompleted);
+            int completed = list.Count(p => p.IsCompleted);
+            int claimed = list.Count(p => p.IsReceived);
+            int readyToClaim = list.Count(p => p.IsCompleted && !p.IsReceived);
+
+            return new RewardRuleStatsDto(
+                rule.Id,
+                total,
+                inProgress,
+                completed,
+                readyToClaim,
+                claimed
+            );
+        }).ToList();
+
+        return Ok(stats);
+    }
 
     // GET /api/rewardrule/active — any authenticated user; the player-facing mission list
     [HttpGet("active")]
@@ -71,9 +111,9 @@ public class RewardRuleController : ControllerBase
         if (existing == null) return NotFound();
 
         if (!string.IsNullOrWhiteSpace(dto.Title))
-            existing.Title = dto.Title;
-        if (!string.IsNullOrWhiteSpace(dto.Description))
-            existing.Description = dto.Description;
+            existing.Title = dto.Title.Trim();
+        if (dto.Description != null)
+            existing.Description = dto.Description.Trim();
         existing.ActionType = dto.ActionType;
         existing.Conditions = dto.Conditions.Select(MapCondition).ToList();
         existing.AccumulateField = dto.AccumulateField;

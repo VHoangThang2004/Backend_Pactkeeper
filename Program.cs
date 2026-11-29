@@ -64,9 +64,6 @@ builder.Services.AddScoped<IMongoRepository<MatchHistory>>(sp =>
 builder.Services.AddScoped<IMongoRepository<MatchUnitTelemetry>>(sp =>
     new MongoRepository<MatchUnitTelemetry>(sp.GetRequiredService<IMongoDatabase>(), "MatchUnitTelemetry"));
 
-builder.Services.AddScoped<IMongoRepository<BalanceAiSuggestion>>(sp =>
-    new MongoRepository<BalanceAiSuggestion>(sp.GetRequiredService<IMongoDatabase>(), "BalanceAiSuggestions"));
-
 builder.Services.AddScoped<IMongoRepository<GameVersionConfig>>(sp =>
     new MongoRepository<GameVersionConfig>(sp.GetRequiredService<IMongoDatabase>(), "GameVersionConfigs"));
 
@@ -180,8 +177,6 @@ builder.Services.Configure<SteamSettings>(builder.Configuration.GetSection("Stea
 builder.Services.AddHttpClient<ISteamAuthService, SteamAuthService>();
 builder.Services.Configure<GoogleSettings>(builder.Configuration.GetSection("GoogleSettings"));
 builder.Services.AddScoped<IGoogleAuthService, GoogleAuthService>();
-builder.Services.Configure<LlmSettings>(builder.Configuration.GetSection("LlmSettings"));
-builder.Services.AddHttpClient<ILlmService, LlmService>();
 builder.Services.AddScoped<IBalanceAnalyticsService, BalanceAnalyticsService>();
 builder.Services.AddScoped<IGameVersionService, GameVersionService>();
 

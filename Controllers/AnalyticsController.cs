@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using GameInventoryApi.DTOs;
 using GameInventoryApi.Models;
 using GameInventoryApi.Services;
@@ -45,42 +44,6 @@ public class AnalyticsController : ControllerBase
     }
 
     /// <summary>
-    /// POST /api/analytics/ai-suggest
-    /// Identifies balance anomalies (win rate > 60% or < 40%) and queries LLM for suggestions.
-    /// Suggestions specify changeType (DB_ONLY vs REBUILD_REQUIRED).
-    /// Results are persisted to avoid wasting tokens on the same patch unless forceRegenerate=true.
-    /// </summary>
-    [HttpPost("ai-suggest")]
-    [Authorize(Roles = "Admin,Moderator")]
-    public async Task<ActionResult<BalanceAiSuggestion>> GetAiSuggestions([FromBody] AiSuggestRequestDto dto)
-    {
-        var adminId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value
-            ?? User.FindFirst("sub")?.Value
-            ?? User.FindFirst("PlayerId")?.Value
-            ?? "admin";
-
-        var adminUsername = User.Identity?.Name
-            ?? User.FindFirst(ClaimTypes.Name)?.Value
-            ?? User.FindFirst("unique_name")?.Value
-            ?? "Admin";
-
-        var suggestion = await _analyticsService.GetOrGenerateAiSuggestionAsync(dto, adminId, adminUsername);
-        return Ok(suggestion);
-    }
-
-    /// <summary>
-    /// GET /api/analytics/ai-suggest
-    /// Lists saved AI balance suggestions so all admins can view past recommendations.
-    /// </summary>
-    [HttpGet("ai-suggest")]
-    [Authorize(Roles = "Admin,Moderator")]
-    public async Task<ActionResult<List<BalanceAiSuggestion>>> GetSavedAiSuggestions([FromQuery] string? patchVersion)
-    {
-        var suggestions = await _analyticsService.GetSavedAiSuggestionsAsync(patchVersion);
-        return Ok(suggestions);
-    }
-
-    /// <summary>
     /// POST /api/analytics/telemetry
     /// Telemetry ingestion endpoint for game servers and telemetry collectors.
     /// </summary>
@@ -99,7 +62,7 @@ public class AnalyticsController : ControllerBase
 
     /// <summary>
     /// GET /api/analytics/self-test
-    /// Self-verification endpoint to validate formula calculations, outlier thresholds, and token-saving caching.
+    /// Self-verification endpoint to validate formula calculations, outlier thresholds, and game version updates.
     /// </summary>
     [HttpGet("self-test")]
     [AllowAnonymous]
@@ -148,23 +111,7 @@ public class AnalyticsController : ControllerBase
                 throw new Exception($"Unit 2 metrics mismatch: PickCount={u2?.PickCount}, WinRate={u2?.WinRate}, IsOutlier={u2?.IsOutlier}");
             logs.Add($"Unit 2 (WinRate={u2.WinRate:P0}, PickCount={u2.PickCount}, IsOutlier={u2.IsOutlier}) (PASS)");
 
-            // 2. Verify AI Suggest generation and changeType
-            var req = new AiSuggestRequestDto { PatchVersion = testPatch, Mode = "pvp" };
-            var sug1 = await _analyticsService.GetOrGenerateAiSuggestionAsync(req, "test_admin", "TestAdmin");
-            if (sug1.Recommendations.Count == 0) throw new Exception("Expected AI suggestions to be generated.");
-            foreach (var rec in sug1.Recommendations)
-            {
-                if (rec.ChangeType != "DB_ONLY" && rec.ChangeType != "REBUILD_REQUIRED")
-                    throw new Exception($"Invalid changeType '{rec.ChangeType}'. Must be DB_ONLY or REBUILD_REQUIRED.");
-            }
-            logs.Add($"AI Suggestion generated {sug1.Recommendations.Count} recommendations with valid changeType (PASS)");
-
-            // 3. Verify token saving (caching)
-            var sug2 = await _analyticsService.GetOrGenerateAiSuggestionAsync(req, "test_admin", "TestAdmin");
-            if (sug2.Id != sug1.Id) throw new Exception("Token-saving cache failed! Created new suggestion instead of returning existing one.");
-            logs.Add("Token-saving cache returned existing suggestion record (PASS)");
-
-            // 4. Verify Game Version retrieval and update
+            // 2. Verify Game Version retrieval and update
             var initialVer = await versionService.GetVersionConfigAsync();
             logs.Add($"Initial GameVersion retrieved: {initialVer.LatestVersion} (PASS)");
 

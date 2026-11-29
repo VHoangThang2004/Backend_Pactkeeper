@@ -1,45 +1,38 @@
 using GameInventoryApi.DTOs;
 using GameInventoryApi.Models;
 using GameInventoryApi.Repositories;
-using Microsoft.Extensions.Options;
 
 namespace GameInventoryApi.Services;
 
 public class BalanceAnalyticsService : IBalanceAnalyticsService
 {
+    private const double WinRateHighThreshold = 0.60;
+    private const double WinRateLowThreshold = 0.40;
+
     private readonly IMongoRepository<MatchUnitTelemetry> _telemetryRepo;
-    private readonly IMongoRepository<BalanceAiSuggestion> _aiSuggestionRepo;
     private readonly IMatchHistoryService _historyService;
     private readonly IGameVersionService _gameVersionService;
     private readonly IUnitDefinitionService _unitService;
     private readonly IWeaponDefinitionService _weaponService;
     private readonly ITrinketDefinitionService _trinketService;
     private readonly ISkillDefinitionService _skillService;
-    private readonly ILlmService _llmService;
-    private readonly LlmSettings _llmSettings;
 
     public BalanceAnalyticsService(
         IMongoRepository<MatchUnitTelemetry> telemetryRepo,
-        IMongoRepository<BalanceAiSuggestion> aiSuggestionRepo,
         IMatchHistoryService historyService,
         IGameVersionService gameVersionService,
         IUnitDefinitionService unitService,
         IWeaponDefinitionService weaponService,
         ITrinketDefinitionService trinketService,
-        ISkillDefinitionService skillService,
-        ILlmService llmService,
-        IOptions<LlmSettings> llmSettings)
+        ISkillDefinitionService skillService)
     {
         _telemetryRepo = telemetryRepo;
-        _aiSuggestionRepo = aiSuggestionRepo;
         _historyService = historyService;
         _gameVersionService = gameVersionService;
         _unitService = unitService;
         _weaponService = weaponService;
         _trinketService = trinketService;
         _skillService = skillService;
-        _llmService = llmService;
-        _llmSettings = llmSettings.Value;
     }
 
     public async Task<MatchUnitTelemetry> RecordTelemetryAsync(MatchUnitTelemetry telemetry)
@@ -208,110 +201,12 @@ public class BalanceAnalyticsService : IBalanceAnalyticsService
             }
         }
 
-        double highWinRate = _llmSettings.WinRateHighThreshold;
-        double lowWinRate = _llmSettings.WinRateLowThreshold;
-
-        response.Units = BuildMetrics(unitStats, "Unit", totalMatches, id => unitDefs.GetValueOrDefault(id, $"Unit #{id}"), highWinRate, lowWinRate);
-        response.Weapons = BuildMetrics(weaponStats, "Weapon", totalMatches, id => weaponDefs.GetValueOrDefault(id, $"Weapon #{id}"), highWinRate, lowWinRate);
-        response.Trinkets = BuildMetrics(trinketStats, "Trinket", totalMatches, id => trinketDefs.GetValueOrDefault(id, $"Trinket #{id}"), highWinRate, lowWinRate);
-        response.Skills = BuildMetrics(skillStats, "Skill", totalMatches, id => skillDefs.GetValueOrDefault(id, $"Skill #{id}"), highWinRate, lowWinRate);
+        response.Units = BuildMetrics(unitStats, "Unit", totalMatches, id => unitDefs.GetValueOrDefault(id, $"Unit #{id}"), WinRateHighThreshold, WinRateLowThreshold);
+        response.Weapons = BuildMetrics(weaponStats, "Weapon", totalMatches, id => weaponDefs.GetValueOrDefault(id, $"Weapon #{id}"), WinRateHighThreshold, WinRateLowThreshold);
+        response.Trinkets = BuildMetrics(trinketStats, "Trinket", totalMatches, id => trinketDefs.GetValueOrDefault(id, $"Trinket #{id}"), WinRateHighThreshold, WinRateLowThreshold);
+        response.Skills = BuildMetrics(skillStats, "Skill", totalMatches, id => skillDefs.GetValueOrDefault(id, $"Skill #{id}"), WinRateHighThreshold, WinRateLowThreshold);
 
         return response;
-    }
-
-    public async Task<BalanceAiSuggestion> GetOrGenerateAiSuggestionAsync(
-        AiSuggestRequestDto request,
-        string adminUserId,
-        string adminUsername)
-    {
-        string patchVersion = string.IsNullOrWhiteSpace(request.PatchVersion) ? "latest" : request.PatchVersion;
-
-        // Token saving check: return existing suggestion if one was already generated for this patch & mode
-        if (!request.ForceRegenerate)
-        {
-            var existing = await _aiSuggestionRepo.GetByFilterAsync(s =>
-                s.PatchVersion == patchVersion &&
-                (string.IsNullOrEmpty(request.Mode) || s.Mode == request.Mode));
-
-            if (existing != null)
-            {
-                Console.WriteLine($"[BalanceAnalytics] Cache hit: returning existing suggestion for patch '{patchVersion}' (saving LLM tokens).");
-                return existing;
-            }
-        }
-
-        // Fetch balance metrics for the requested patch
-        var metrics = await GetBalanceMetricsAsync(new BalanceAnalyticsFilterDto
-        {
-            PatchVersion = string.Equals(patchVersion, "latest", StringComparison.OrdinalIgnoreCase) ? null : patchVersion,
-            Mode = request.Mode
-        });
-
-        double highThreshold = request.HighWinRateThreshold ?? _llmSettings.WinRateHighThreshold;
-        double lowThreshold = request.LowWinRateThreshold ?? _llmSettings.WinRateLowThreshold;
-        int minPickCount = request.MinPickCount ?? _llmSettings.MinPickCount;
-
-        // Collect out-of-average items (winrate > 60% or < 40%)
-        var allItems = metrics.Units
-            .Concat(metrics.Weapons)
-            .Concat(metrics.Trinkets)
-            .Concat(metrics.Skills)
-            .ToList();
-
-        // If total matches are low, adjust minPickCount so we still catch anomalies
-        int effectiveMinPick = metrics.TotalMatches > 0 && metrics.TotalMatches < minPickCount
-            ? Math.Max(1, metrics.TotalMatches / 2)
-            : minPickCount;
-
-        var anomalies = allItems
-            .Where(m => m.PickCount >= effectiveMinPick && (m.WinRate >= highThreshold || m.WinRate <= lowThreshold))
-            .Select(m => new BalanceAnomalyItem
-            {
-                Category = m.Category,
-                TargetId = m.Id,
-                TargetName = m.Name,
-                PickCount = m.PickCount,
-                PickRate = m.PickRate,
-                WinRate = m.WinRate,
-                SurvivalRate = m.SurvivalRate,
-                AvgDamage = m.AvgDamage,
-                AnomalyType = m.WinRate >= highThreshold ? "OVERPERFORMING" : "UNDERPERFORMING"
-            })
-            .OrderByDescending(a => a.PickCount)
-            .ToList();
-
-        // Ask LLM for suggestions
-        var (recommendations, rawResponse) = await _llmService.GetBalancingSuggestionsAsync(
-            patchVersion,
-            metrics.TotalMatches,
-            anomalies);
-
-        var suggestion = new BalanceAiSuggestion
-        {
-            PatchVersion = patchVersion,
-            Mode = request.Mode,
-            CreatedAt = DateTime.UtcNow,
-            CreatedByUserId = adminUserId,
-            CreatedByUsername = adminUsername,
-            TotalMatchesAnalyzed = metrics.TotalMatches,
-            Outliers = anomalies,
-            Recommendations = recommendations,
-            RawLlmResponse = rawResponse
-        };
-
-        await _aiSuggestionRepo.CreateAsync(suggestion);
-        Console.WriteLine($"[BalanceAnalytics] Saved new balance suggestion for patch '{patchVersion}' with {recommendations.Count} recommendations.");
-
-        return suggestion;
-    }
-
-    public async Task<List<BalanceAiSuggestion>> GetSavedAiSuggestionsAsync(string? patchVersion = null)
-    {
-        var list = string.IsNullOrEmpty(patchVersion)
-            ? await _aiSuggestionRepo.GetAllAsync()
-            : await _aiSuggestionRepo.GetAllByFilterAsync(s => s.PatchVersion == patchVersion);
-
-        return list.OrderByDescending(s => s.CreatedAt).ToList();
     }
 
     private static MatchUnitTelemetry? ConvertHistoryToTelemetry(

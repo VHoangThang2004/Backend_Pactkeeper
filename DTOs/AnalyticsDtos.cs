@@ -35,13 +35,3 @@ public class BalanceAnalyticsResponseDto
     public List<BalanceMetricItemDto> Trinkets { get; set; } = [];
     public List<BalanceMetricItemDto> Skills { get; set; } = [];
 }
-
-public class AiSuggestRequestDto
-{
-    public string PatchVersion { get; set; } = string.Empty;
-    public string? Mode { get; set; }
-    public bool ForceRegenerate { get; set; } = false;
-    public double? HighWinRateThreshold { get; set; }
-    public double? LowWinRateThreshold { get; set; }
-    public int? MinPickCount { get; set; }
-}

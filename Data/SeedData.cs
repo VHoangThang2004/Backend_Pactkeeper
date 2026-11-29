@@ -237,6 +237,7 @@ public static class SeedData
         var skills = database.GetCollection<SkillDefinition>("SkillDefinitions");
         if (await skills.CountDocumentsAsync(_ => true) > 0)
         {
+            await BackfillSkillNamesAsync(skills);
             Console.WriteLine("[Seed] Library already seeded, skipping.");
             return;
         }
@@ -411,15 +412,68 @@ public static class SeedData
         Console.WriteLine("[Seed] TopUpPacks seeded.");
     }
 
+    private static readonly Dictionary<int, string> DefaultSkillNames = new()
+    {
+        [1001] = "Sneaky Steps",
+        [1002] = "Tanky Movement",
+        [1003] = "Warrior's Movement",
+        [1004] = "Archer's Movement",
+        [1005] = "Physician's Movement",
+        [1006] = "Druid's Movement",
+        [2001] = "Dagger Thrust",
+        [2002] = "Defensive Slash",
+        [2003] = "Axe Swing",
+        [2004] = "Accurate Shot",
+        [2005] = "Heal!",
+        [2006] = "Thorns Attack!",
+        [3001] = "Limit Break!",
+        [3002] = "Guard!",
+        [3003] = "Push!",
+        [3004] = "Focused Aim",
+        [3005] = "Triage!",
+        [3006] = "Pull!",
+        [4002] = "Far Sight!",
+        [4003] = "Turbo!",
+        [4004] = "Sharp Sight!",
+        [5001] = "Ambush",
+        [5002] = "The Guardian",
+        [5003] = "Assault",
+        [5004] = "Steady Aim",
+        [5005] = "The Physician",
+        [5006] = "Nature's Force",
+        [5007] = "The Berserker",
+    };
+
     private static async Task SeedSkillsAsync(IMongoCollection<SkillDefinition> skills)
     {
         var entries = new List<SkillDefinition>();
-        for (int i = 1001; i <= 1006; i++) entries.Add(new SkillDefinition { SkillId = i });
-        for (int i = 2001; i <= 2006; i++) entries.Add(new SkillDefinition { SkillId = i });
-        for (int i = 3001; i <= 3006; i++) entries.Add(new SkillDefinition { SkillId = i });
-        for (int i = 4001; i <= 4006; i++) entries.Add(new SkillDefinition { SkillId = i });
-        for (int i = 5001; i <= 5006; i++) entries.Add(new SkillDefinition { SkillId = i });
+        for (int i = 1001; i <= 1006; i++) entries.Add(new SkillDefinition { SkillId = i, Name = DefaultSkillNames.GetValueOrDefault(i, string.Empty) });
+        for (int i = 2001; i <= 2006; i++) entries.Add(new SkillDefinition { SkillId = i, Name = DefaultSkillNames.GetValueOrDefault(i, string.Empty) });
+        for (int i = 3001; i <= 3006; i++) entries.Add(new SkillDefinition { SkillId = i, Name = DefaultSkillNames.GetValueOrDefault(i, string.Empty) });
+        for (int i = 4001; i <= 4006; i++) entries.Add(new SkillDefinition { SkillId = i, Name = DefaultSkillNames.GetValueOrDefault(i, string.Empty) });
+        for (int i = 5001; i <= 5006; i++) entries.Add(new SkillDefinition { SkillId = i, Name = DefaultSkillNames.GetValueOrDefault(i, string.Empty) });
         await skills.InsertManyAsync(entries);
+    }
+
+    private static async Task BackfillSkillNamesAsync(IMongoCollection<SkillDefinition> skills)
+    {
+        var existing = await skills.Find(_ => true).ToListAsync();
+        int updatedCount = 0;
+
+        foreach (var skill in existing)
+        {
+            if (!string.IsNullOrWhiteSpace(skill.Name)) continue;
+            if (!DefaultSkillNames.TryGetValue(skill.SkillId, out var defaultName) || string.IsNullOrWhiteSpace(defaultName)) continue;
+
+            var update = Builders<SkillDefinition>.Update.Set(s => s.Name, defaultName);
+            await skills.UpdateOneAsync(s => s.Id == skill.Id, update);
+            updatedCount++;
+        }
+
+        if (updatedCount > 0)
+        {
+            Console.WriteLine($"[Seed] Backfilled display names for {updatedCount} SkillDefinitions.");
+        }
     }
 
     private static async Task SeedClassesAsync(IMongoDatabase database)

@@ -6,12 +6,23 @@ namespace GameInventoryApi.Services;
 public class MatchHistoryService : IMatchHistoryService
 {
     private readonly IMongoRepository<MatchHistory> _repository;
+    private readonly IGameVersionService _gameVersionService;
 
-    public MatchHistoryService(IMongoRepository<MatchHistory> repository)
-        => _repository = repository;
+    public MatchHistoryService(
+        IMongoRepository<MatchHistory> repository,
+        IGameVersionService gameVersionService)
+    {
+        _repository = repository;
+        _gameVersionService = gameVersionService;
+    }
 
     public async Task<MatchHistory> ArchiveAsync(MatchSession match)
     {
+        var versionConfig = await _gameVersionService.GetVersionConfigAsync();
+        string patchVersion = string.IsNullOrWhiteSpace(versionConfig?.LatestVersion)
+            ? "1.0.0"
+            : versionConfig.LatestVersion.Trim();
+
         var history = new MatchHistory
         {
             MatchId = match.MatchId,
@@ -21,6 +32,7 @@ public class MatchHistoryService : IMatchHistoryService
             ServerPort = match.ServerPort,
             Mode = match.Mode,
             MapId = match.MapId,
+            PatchVersion = patchVersion,
             Status = match.Status,
             Result = match.Result,
             CreatedAt = match.CreatedAt

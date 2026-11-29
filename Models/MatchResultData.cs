@@ -36,6 +36,8 @@ public class SkillUseData
 public class LoadoutUnitData
 {
     public int UId { get; set; }
+    public int WeaponId { get; set; }
+    public int TrinketId { get; set; }
     public int PassiveSkillId { get; set; }
     public int MovementSkillId { get; set; }
     public int WeaponSkillId { get; set; }

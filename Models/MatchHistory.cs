@@ -15,6 +15,7 @@ public class MatchHistory
     public int ServerPort { get; set; }
     public string Mode { get; set; } = "pvp";
     public string MapId { get; set; } = string.Empty;
+    public string PatchVersion { get; set; } = string.Empty;
     public string Status { get; set; } = string.Empty;
     public MatchResultData? Result { get; set; } = null;
     public DateTime CreatedAt { get; set; }

@@ -61,7 +61,15 @@ public class BalanceAnalyticsService : IBalanceAnalyticsService
         var unitDefs = allUnits.ToDictionary(u => u.UId, u => u.UnitName);
         var weaponDefs = allWeapons.ToDictionary(w => w.WeaponId, w => w.Name);
         var trinketDefs = allTrinkets.ToDictionary(t => t.TrinketId, t => t.Name);
-        var skillDefs = allSkills.ToDictionary(s => s.SkillId, s => $"Skill {s.SkillId}");
+        var skillDefs = allSkills
+            .GroupBy(s => s.SkillId)
+            .ToDictionary(
+                g => g.Key,
+                g =>
+                {
+                    var name = g.Select(s => s.Name).FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
+                    return !string.IsNullOrWhiteSpace(name) ? name.Trim() : $"Skill {g.Key}";
+                });
 
         var weaponBySkill = allWeapons
             .Where(w => w.SkillId > 0)
@@ -73,70 +81,93 @@ public class BalanceAnalyticsService : IBalanceAnalyticsService
             .GroupBy(t => t.SkillId)
             .ToDictionary(g => g.Key, g => g.First().TrinketId);
 
+        var availablePatchSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { currentPatch };
+        string? requestedPatch = string.IsNullOrWhiteSpace(filter.PatchVersion) ? null : filter.PatchVersion.Trim();
+        string? requestedMode = string.IsNullOrWhiteSpace(filter.Mode) ? null : filter.Mode.Trim();
+
         // 1. Explicit telemetry records (e.g. POST /api/analytics/telemetry & self-test)
-        var telemetryMatches = await _telemetryRepo.GetAllByFilterAsync(t =>
-            (string.IsNullOrEmpty(filter.PatchVersion) || t.PatchVersion == filter.PatchVersion) &&
-            (string.IsNullOrEmpty(filter.Mode) || t.Mode.ToLower() == filter.Mode.ToLower()) &&
-            (!filter.FromDate.HasValue || t.CreatedAt >= filter.FromDate.Value) &&
-            (!filter.ToDate.HasValue || t.CreatedAt <= filter.ToDate.Value));
+        var allTelemetry = await _telemetryRepo.GetAllAsync();
+        var matches = new List<MatchUnitTelemetry>();
+        var recordedMatchIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        var matches = new List<MatchUnitTelemetry>(telemetryMatches);
-        var recordedMatchIds = new HashSet<string>(
-            telemetryMatches.Where(t => !string.IsNullOrWhiteSpace(t.MatchId)).Select(t => t.MatchId),
-            StringComparer.OrdinalIgnoreCase);
-
-        // 2. Real completed PvP/Ranked/Friendly matches stored in MatchHistory (Phase 1)
-        bool includeCurrentPatchHistory =
-            string.IsNullOrWhiteSpace(filter.PatchVersion) ||
-            string.Equals(filter.PatchVersion.Trim(), currentPatch, StringComparison.OrdinalIgnoreCase);
-
-        if (includeCurrentPatchHistory)
+        foreach (var t in allTelemetry)
         {
-            var historyMatches = await _historyService.GetAllAsync();
-            foreach (var h in historyMatches)
+            if (t == null) continue;
+
+            bool isTestPatch = !string.IsNullOrWhiteSpace(t.PatchVersion) &&
+                               t.PatchVersion.StartsWith("test_patch_", StringComparison.OrdinalIgnoreCase);
+            if (!string.IsNullOrWhiteSpace(t.PatchVersion) && !isTestPatch)
             {
-                if (h == null ||
-                    !string.Equals(h.Status, "completed", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(h.Mode, "story", StringComparison.OrdinalIgnoreCase) ||
-                    h.Result?.AfterMatchTeamData == null ||
-                    h.Result.AfterMatchTeamData.Count == 0)
-                {
-                    continue;
-                }
+                availablePatchSet.Add(t.PatchVersion.Trim());
+            }
 
-                if (!string.IsNullOrWhiteSpace(h.MatchId) && recordedMatchIds.Contains(h.MatchId))
-                {
-                    continue;
-                }
+            if (requestedPatch == null && isTestPatch) continue;
+            if (requestedPatch != null && !string.Equals(t.PatchVersion?.Trim(), requestedPatch, StringComparison.OrdinalIgnoreCase)) continue;
+            if (requestedMode != null && !string.Equals(t.Mode?.Trim(), requestedMode, StringComparison.OrdinalIgnoreCase)) continue;
+            if (filter.FromDate.HasValue && t.CreatedAt < filter.FromDate.Value) continue;
+            if (filter.ToDate.HasValue && t.CreatedAt > filter.ToDate.Value) continue;
 
-                if (!string.IsNullOrWhiteSpace(filter.Mode) &&
-                    !string.Equals(h.Mode, filter.Mode.Trim(), StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
+            matches.Add(t);
+            if (!string.IsNullOrWhiteSpace(t.MatchId))
+            {
+                recordedMatchIds.Add(t.MatchId);
+            }
+        }
 
-                var matchTime = h.CompletedAt != default ? h.CompletedAt : h.CreatedAt;
-                if (filter.FromDate.HasValue && matchTime < filter.FromDate.Value) continue;
-                if (filter.ToDate.HasValue && matchTime > filter.ToDate.Value) continue;
+        // 2. Real completed PvP/Ranked/Friendly matches stored in MatchHistory
+        var historyMatches = await _historyService.GetAllAsync();
+        foreach (var h in historyMatches)
+        {
+            if (h == null ||
+                !string.Equals(h.Status, "completed", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(h.Mode, "story", StringComparison.OrdinalIgnoreCase) ||
+                h.Result?.AfterMatchTeamData == null ||
+                h.Result.AfterMatchTeamData.Count == 0)
+            {
+                continue;
+            }
 
-                var converted = ConvertHistoryToTelemetry(h, currentPatch, weaponBySkill, trinketBySkill);
-                if (converted != null && converted.Units.Count > 0)
+            string matchPatch = !string.IsNullOrWhiteSpace(h.PatchVersion)
+                ? h.PatchVersion.Trim()
+                : currentPatch;
+
+            if (!matchPatch.StartsWith("test_patch_", StringComparison.OrdinalIgnoreCase))
+            {
+                availablePatchSet.Add(matchPatch);
+            }
+
+            if (!string.IsNullOrWhiteSpace(h.MatchId) && recordedMatchIds.Contains(h.MatchId))
+            {
+                continue;
+            }
+
+            if (requestedPatch != null && !string.Equals(matchPatch, requestedPatch, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (requestedMode != null && !string.Equals(h.Mode?.Trim(), requestedMode, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var matchTime = h.CompletedAt != default ? h.CompletedAt : h.CreatedAt;
+            if (filter.FromDate.HasValue && matchTime < filter.FromDate.Value) continue;
+            if (filter.ToDate.HasValue && matchTime > filter.ToDate.Value) continue;
+
+            var converted = ConvertHistoryToTelemetry(h, matchPatch, weaponBySkill, trinketBySkill);
+            if (converted != null && converted.Units.Count > 0)
+            {
+                matches.Add(converted);
+                if (!string.IsNullOrWhiteSpace(h.MatchId))
                 {
-                    matches.Add(converted);
-                    if (!string.IsNullOrWhiteSpace(h.MatchId))
-                    {
-                        recordedMatchIds.Add(h.MatchId);
-                    }
+                    recordedMatchIds.Add(h.MatchId);
                 }
             }
         }
 
-        var availablePatches = matches
-            .Select(m => m.PatchVersion)
-            .Where(p => !string.IsNullOrWhiteSpace(p) && !p.StartsWith("test_patch_", StringComparison.OrdinalIgnoreCase))
-            .Append(currentPatch)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderByDescending(p => p)
+        var availablePatches = availablePatchSet
+            .OrderByDescending(p => p, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
         int totalMatches = matches.Count;
@@ -234,14 +265,8 @@ public class BalanceAnalyticsService : IBalanceAnalyticsService
                 foreach (var u in team.Units)
                 {
                     loadoutByUnitId.TryGetValue(u.UId, out var loadout);
-                    int weaponId = loadout != null && loadout.WeaponSkillId > 0 &&
-                                   weaponBySkill.TryGetValue(loadout.WeaponSkillId, out int wId)
-                        ? wId
-                        : 0;
-                    int trinketId = loadout != null && loadout.TrinketSkillId > 0 &&
-                                    trinketBySkill.TryGetValue(loadout.TrinketSkillId, out int tId)
-                        ? tId
-                        : 0;
+                    int weaponId = ResolveWeaponId(loadout, weaponBySkill);
+                    int trinketId = ResolveTrinketId(loadout, trinketBySkill);
 
                     unitItems.Add(new UnitTelemetryItem
                     {
@@ -262,14 +287,8 @@ public class BalanceAnalyticsService : IBalanceAnalyticsService
             {
                 foreach (var loadout in team.Loadout)
                 {
-                    int weaponId = loadout.WeaponSkillId > 0 &&
-                                   weaponBySkill.TryGetValue(loadout.WeaponSkillId, out int wId)
-                        ? wId
-                        : 0;
-                    int trinketId = loadout.TrinketSkillId > 0 &&
-                                    trinketBySkill.TryGetValue(loadout.TrinketSkillId, out int tId)
-                        ? tId
-                        : 0;
+                    int weaponId = ResolveWeaponId(loadout, weaponBySkill);
+                    int trinketId = ResolveTrinketId(loadout, trinketBySkill);
 
                     unitItems.Add(new UnitTelemetryItem
                     {
@@ -300,6 +319,24 @@ public class BalanceAnalyticsService : IBalanceAnalyticsService
             CreatedAt = history.CompletedAt != default ? history.CompletedAt : history.CreatedAt,
             Units = unitItems
         };
+    }
+
+    private static int ResolveWeaponId(LoadoutUnitData? loadout, Dictionary<int, int> weaponBySkill)
+    {
+        if (loadout == null) return 0;
+        if (loadout.WeaponId > 0) return loadout.WeaponId;
+        return loadout.WeaponSkillId > 0 && weaponBySkill.TryGetValue(loadout.WeaponSkillId, out int wId)
+            ? wId
+            : 0;
+    }
+
+    private static int ResolveTrinketId(LoadoutUnitData? loadout, Dictionary<int, int> trinketBySkill)
+    {
+        if (loadout == null) return 0;
+        if (loadout.TrinketId > 0) return loadout.TrinketId;
+        return loadout.TrinketSkillId > 0 && trinketBySkill.TryGetValue(loadout.TrinketSkillId, out int tId)
+            ? tId
+            : 0;
     }
 
     private static List<int> CollectSkillIds(LoadoutUnitData? loadout, List<SkillUseData>? skillUses)

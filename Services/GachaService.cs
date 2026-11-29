@@ -104,6 +104,7 @@ public class GachaService(
 
             pityState.PullsSinceRare = 0;
             profile.OnboardingStage = "NeedUnitConfig";
+            profile.TutorialGachaGemsGranted = true;
         }
         else
         {

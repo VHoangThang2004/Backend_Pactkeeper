@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using GameInventoryApi.DTOs;
 using GameInventoryApi.Models;
 using GameInventoryApi.Repositories;
+using MongoDB.Driver;
 
 namespace GameInventoryApi.Services;
 
@@ -56,8 +57,9 @@ public class PlayerProfileService : IPlayerProfileService
         {
             PlayerId = playerId,
             Username = username,
-            Gems = 1600,
-            OnboardingStage = "NeedGacha",
+            Gems = 0,
+            OnboardingStage = "PendingChapter0",
+            TutorialGachaGemsGranted = false,
             OwnedUnits = starterUnits.Select(u =>
             {
                 int primaryClass = u.ClassIds.FirstOrDefault();
@@ -321,16 +323,63 @@ public class PlayerProfileService : IPlayerProfileService
         return (true, null);
     }
 
+    private static int GetOnboardingStageOrder(string? stage) => stage switch
+    {
+        "PendingChapter0" => 0,
+        "NeedGacha"       => 1,
+        "NeedUnitConfig"  => 2,
+        "Completed"       => 3,
+        _                 => -1
+    };
+
     public async Task<bool> SetOnboardingStageAsync(string playerId, string stage)
     {
+        int targetOrder = GetOnboardingStageOrder(stage);
+        if (targetOrder < 0) return false;
+
         var profile = await _repository.GetByFilterAsync(p => p.PlayerId == playerId);
         if (profile == null) return false;
-        if (profile.OnboardingStage != stage)
+
+        int currentOrder = GetOnboardingStageOrder(profile.OnboardingStage);
+        // Never move OnboardingStage backward once it has progressed forward.
+        if (currentOrder >= targetOrder)
         {
-            profile.OnboardingStage = stage;
-            await _repository.UpdateAsync(profile.Id, profile);
+            if (targetOrder >= 2 && !profile.TutorialGachaGemsGranted)
+            {
+                profile.TutorialGachaGemsGranted = true;
+                await _repository.UpdateAsync(profile.Id, profile);
+            }
+            return true;
         }
+
+        profile.OnboardingStage = stage;
+        if (targetOrder >= 2)
+            profile.TutorialGachaGemsGranted = true;
+
+        await _repository.UpdateAsync(profile.Id, profile);
         return true;
+    }
+
+    public async Task<bool> TryGrantTutorialGachaGemsOnceAsync(string playerId, int gemsAmount)
+    {
+        if (gemsAmount <= 0) return false;
+
+        // Atomic one-time grant: matches only if TutorialGachaGemsGranted is not true
+        // AND OnboardingStage has NOT moved forward to NeedUnitConfig / Completed.
+        var update = Builders<PlayerProfile>.Update
+            .Inc(p => p.Gems, gemsAmount)
+            .Set(p => p.TutorialGachaGemsGranted, true)
+            .Set(p => p.OnboardingStage, "NeedGacha");
+
+        var matched = await _repository.FindOneAndUpdateAsync(
+            p => p.PlayerId == playerId
+                 && p.TutorialGachaGemsGranted != true
+                 && (p.OnboardingStage == "PendingChapter0"
+                     || p.OnboardingStage == "NeedGacha"
+                     || p.OnboardingStage == ""),
+            update);
+
+        return matched != null;
     }
 
     public async Task GrantItemsAsync(string playerId, List<int> unitDefIds, List<int> weaponDefIds, List<int> trinketDefIds)

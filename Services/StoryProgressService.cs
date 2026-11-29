@@ -40,29 +40,9 @@ public class StoryProgressService : IStoryProgressService
         if (progress == null || progress.ChapterId != 0 || progress.SceneId != 4 || progress.IsCompleted)
             return;
 
-        var profile = await _profileService.GetByFilterAsync(p => p.PlayerId == playerId);
-        if (profile == null)
-            return;
-
-        // If the player has already completed the fixed 10x tutorial pull during this C0_S4 run,
-        // GachaService has transitioned OnboardingStage -> "NeedUnitConfig"; do not re-seed or re-arm.
-        if (profile.OnboardingStage == "NeedUnitConfig")
-            return;
-
-        bool changed = false;
-        if (profile.Gems < 1500)
-        {
-            profile.Gems = 1600;
-            changed = true;
-        }
-        if (profile.OnboardingStage != "NeedGacha")
-        {
-            profile.OnboardingStage = "NeedGacha";
-            changed = true;
-        }
-
-        if (changed)
-            await _profileService.UpdateAsync(profile.Id, profile);
+        // Atomically grant the 1,600 Starter Gems at most once per profile and arm NeedGacha
+        // only if OnboardingStage has not already moved forward (NeedUnitConfig / Completed).
+        await _profileService.TryGrantTutorialGachaGemsOnceAsync(playerId, 1600);
     }
 
     // Entry point on every login.

@@ -38,6 +38,9 @@ public class PlayerProfile
     // "PendingChapter0" | "NeedGacha" | "NeedUnitConfig" | "Completed"
     // Defaults to "Completed" so existing accounts remain unlocked.
     public string OnboardingStage { get; set; } = "Completed";
+
+    // One-time flag ensuring the 1,600 Starter Gems for C0_S4 Gacha tutorial are granted at most once.
+    public bool TutorialGachaGemsGranted { get; set; } = false;
 }
 
 [BsonIgnoreExtraElements]

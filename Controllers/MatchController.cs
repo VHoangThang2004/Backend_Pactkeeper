@@ -151,9 +151,13 @@ public class MatchController : ControllerBase
                         .Select(p => new AfterMatchPlayerDataDto(p.PlayerId, p.UnitsAlive, p.TotalUnits, p.UnitsDefeated, p.Loadout,
                             p.DamageDealt, p.DamageTaken, p.HealingDone, p.Timeouts, p.Units))],
                     history.Result.IsForfeit,
-                    history.Result.ForfeitPlayerId)
+                    history.Result.ForfeitPlayerId,
+                    history.Result.Player1RatingDelta,
+                    history.Result.Player2RatingDelta,
+                    history.Result.HasRatingDelta)
                 : null,
-            history.CompletedAt
+            history.CompletedAt,
+            history.Mode
         ));
     }
 
@@ -195,6 +199,80 @@ public class MatchController : ControllerBase
             .Select(m => new MatchSessionDto(
                 m.MatchId, m.Player1Id, m.Player2Id, m.ServerIp, m.ServerPort, m.Status, m.Mode
             )).ToList());
+    }
+
+    [HttpGet("history/player/{playerId}")]
+    [Authorize(Roles = "Player,Admin,Moderator,Technical Support,Support")]
+    public async Task<ActionResult<List<PlayerMatchHistoryItemDto>>> GetPlayerMatchHistory(
+        string playerId,
+        [FromQuery] int limit = 50)
+    {
+        if (string.IsNullOrWhiteSpace(playerId))
+            return BadRequest(new { message = "playerId is required." });
+
+        int clampLimit = Math.Clamp(limit, 1, 200);
+        var matches = await _historyService.GetByPlayerIdAsync(playerId);
+        var completed = (matches ?? [])
+            .Where(m => m.Status == "completed"
+                        && m.Result != null
+                        && !string.Equals(m.Mode, "story", StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(m => m.CompletedAt)
+            .Take(clampLimit)
+            .ToList();
+
+        var opponentNames = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var oppId in completed.Select(m => m.Player1Id == playerId ? m.Player2Id : m.Player1Id).Distinct())
+        {
+            if (string.IsNullOrEmpty(oppId))
+                continue;
+            var profile = await _profileService.GetByFilterAsync(p => p.PlayerId == oppId);
+            opponentNames[oppId] = !string.IsNullOrWhiteSpace(profile?.Username) ? profile.Username : oppId;
+        }
+
+        var items = new List<PlayerMatchHistoryItemDto>(completed.Count);
+        foreach (var m in completed)
+        {
+            bool isP1 = m.Player1Id == playerId;
+            string oppId = isP1 ? m.Player2Id : m.Player1Id;
+            string oppName = opponentNames.TryGetValue(oppId, out var name) ? name : oppId;
+
+            string winnerId = m.Result!.WinnerId ?? string.Empty;
+            bool isDraw = string.IsNullOrEmpty(winnerId);
+            bool isForfeit = m.Result.IsForfeit;
+            string forfeitId = m.Result.ForfeitPlayerId ?? string.Empty;
+            bool playerForfeited = isForfeit && !string.IsNullOrEmpty(forfeitId) && forfeitId == playerId;
+            bool isWinner = !isDraw && (isForfeit && !string.IsNullOrEmpty(forfeitId)
+                ? !playerForfeited
+                : winnerId == playerId);
+
+            int scoreDelta = 0;
+            bool hasScoreDelta = false;
+            if (m.Result.HasRatingDelta)
+            {
+                scoreDelta = isP1 ? m.Result.Player1RatingDelta : m.Result.Player2RatingDelta;
+                hasScoreDelta = true;
+            }
+            else if (string.Equals(m.Mode, "ranked", StringComparison.OrdinalIgnoreCase))
+            {
+                scoreDelta = isDraw ? 0 : (isWinner ? 16 : -13);
+                hasScoreDelta = true;
+            }
+
+            items.Add(new PlayerMatchHistoryItemDto(
+                MatchId: m.MatchId,
+                Mode: m.Mode,
+                OpponentId: oppId,
+                OpponentName: oppName,
+                IsWinner: isWinner,
+                IsDraw: isDraw,
+                IsForfeit: isForfeit,
+                ScoreDelta: scoreDelta,
+                HasScoreDelta: hasScoreDelta,
+                CompletedAt: m.CompletedAt
+            ));
+        }
+
+        return Ok(items);
     }
 
     [HttpGet("log-files")]
@@ -369,7 +447,9 @@ public class MatchController : ControllerBase
                             var winnerProfile = p1Won ? p1Profile : p2Profile;
                             var loserProfile = p1Won ? p2Profile : p1Profile;
 
-                            var (winnerGain, loserLoss) = _rankingService.CalculateRatingDelta(winnerProfile.Rating, loserProfile.Rating);
+                            int oldWinnerRating = winnerProfile.Rating;
+                            int oldLoserRating = loserProfile.Rating;
+                            var (winnerGain, loserLoss) = _rankingService.CalculateRatingDelta(oldWinnerRating, oldLoserRating);
 
                             winnerProfile.Rating += winnerGain;
                             winnerProfile.RankTier = _rankingService.CalculateRankTier(winnerProfile.Rating);
@@ -380,6 +460,15 @@ public class MatchController : ControllerBase
                             loserProfile.RankTier = _rankingService.CalculateRankTier(loserProfile.Rating);
                             loserProfile.RankLosses++;
                             await _profileService.UpdateAsync(loserProfile.Id, loserProfile);
+
+                            int actualWinnerDelta = winnerProfile.Rating - oldWinnerRating;
+                            int actualLoserDelta = loserProfile.Rating - oldLoserRating;
+                            if (dto.Result != null)
+                            {
+                                dto.Result.Player1RatingDelta = p1Won ? actualWinnerDelta : actualLoserDelta;
+                                dto.Result.Player2RatingDelta = p1Won ? actualLoserDelta : actualWinnerDelta;
+                                dto.Result.HasRatingDelta = true;
+                            }
 
                             Console.WriteLine($"[Match] Ranked match {matchId} rating update: {winnerProfile.PlayerId} (+{winnerGain} -> {winnerProfile.Rating}), {loserProfile.PlayerId} (-{loserLoss} -> {loserProfile.Rating})");
                         }

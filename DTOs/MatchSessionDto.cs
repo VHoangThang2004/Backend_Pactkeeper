@@ -52,7 +52,10 @@ public record MatchResultDataDto(
     int TotalInstants,
     List<AfterMatchPlayerDataDto> AfterMatchTeamData,
     bool IsForfeit = false,
-    string? ForfeitPlayerId = null
+    string? ForfeitPlayerId = null,
+    int Player1RatingDelta = 0,
+    int Player2RatingDelta = 0,
+    bool HasRatingDelta = false
 );
 
 public record MatchHistoryDto(
@@ -61,6 +64,20 @@ public record MatchHistoryDto(
     string Player2Id,
     string Status,
     MatchResultDataDto? Result,
+    DateTime CompletedAt,
+    string Mode = "pvp"
+);
+
+public record PlayerMatchHistoryItemDto(
+    string MatchId,
+    string Mode,
+    string OpponentId,
+    string OpponentName,
+    bool IsWinner,
+    bool IsDraw,
+    bool IsForfeit,
+    int ScoreDelta,
+    bool HasScoreDelta,
     DateTime CompletedAt
 );
 

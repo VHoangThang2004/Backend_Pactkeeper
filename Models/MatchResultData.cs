@@ -52,5 +52,8 @@ public class MatchResultData
     public int TotalInstants { get; set; }
     public bool IsForfeit { get; set; } = false;
     public string? ForfeitPlayerId { get; set; } = null;
+    public int Player1RatingDelta { get; set; } = 0;
+    public int Player2RatingDelta { get; set; } = 0;
+    public bool HasRatingDelta { get; set; } = false;
     public List<AfterMatchPlayerData> AfterMatchTeamData { get; set; } = [];
 }

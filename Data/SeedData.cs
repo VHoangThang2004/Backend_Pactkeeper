@@ -30,7 +30,7 @@ public static class SeedData
         {
             LatestVersion = "1.0.0",
             MinSupportedVersion = "1.0.0",
-            DownloadUrl = "http://srpg-backend.duckdns.org:5276/downloads/SRPG_Client.zip",
+            DownloadUrl = "https://srpg-backend.duckdns.org/downloads/SRPG_Client.zip",
             PatchNotes = "Initial release.",
             UpdatedAt = DateTime.UtcNow,
             UpdatedBy = "Seed"

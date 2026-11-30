@@ -215,7 +215,7 @@ public class MatchController : ControllerBase
         var completed = (matches ?? [])
             .Where(m => m.Status == "completed"
                         && m.Result != null
-                        && !string.Equals(m.Mode, "story", StringComparison.OrdinalIgnoreCase))
+                        && string.Equals(m.Mode, "ranked", StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(m => m.CompletedAt)
             .Take(clampLimit)
             .ToList();

@@ -95,7 +95,15 @@ public record MatchLogFileInfo(
     string FileName,
     long FileSizeBytes,
     DateTime LastModifiedUtc,
-    DateTime CreatedAtUtc
+    DateTime CreatedAtUtc,
+    string? Mode = null,
+    string? Status = null,
+    string? Player1Id = null,
+    string? Player2Id = null,
+    string? Player1Name = null,
+    string? Player2Name = null,
+    string? ServerIp = null,
+    int? ServerPort = null
 );
 
 

@@ -277,7 +277,7 @@ public class MatchController : ControllerBase
 
     [HttpGet("log-files")]
     [Authorize(Roles = "Admin,Server,Technical Support,Support,Moderator")]
-    public ActionResult<List<MatchLogFileInfo>> GetAvailableLogFiles([FromQuery] int? limit = null)
+    public async Task<ActionResult<List<MatchLogFileInfo>>> GetAvailableLogFiles([FromQuery] int? limit = null)
     {
         var localPath = _serverConfig.LocalPath;
         if (string.IsNullOrWhiteSpace(localPath) || !Directory.Exists(localPath))
@@ -291,15 +291,102 @@ public class MatchController : ControllerBase
             var query = dir.GetFiles("*.log")
                 .OrderByDescending(f => f.LastWriteTimeUtc);
 
-            var files = (limit.HasValue && limit.Value > 0 ? query.Take(limit.Value) : (limit.HasValue && limit.Value <= 0 ? query : query.Take(200)))
-                .Select(f => new MatchLogFileInfo(
-                    MatchId: Path.GetFileNameWithoutExtension(f.Name),
+            // Default to unlimited when limit is omitted or <= 0; otherwise take the requested count.
+            var rawFiles = (limit.HasValue && limit.Value > 0 ? query.Take(limit.Value) : query).ToList();
+
+            var activeTask = _matchService.GetAllAsync();
+            var historyTask = _historyService.GetAllAsync();
+            await Task.WhenAll(activeTask, historyTask);
+
+            var matchMeta = new Dictionary<string, (string Mode, string Status, string Player1Id, string Player2Id, string ServerIp, int ServerPort)>(StringComparer.OrdinalIgnoreCase);
+            foreach (var h in historyTask.Result ?? [])
+            {
+                if (!string.IsNullOrWhiteSpace(h.MatchId))
+                {
+                    matchMeta[h.MatchId.Trim()] = (h.Mode, h.Status, h.Player1Id, h.Player2Id, h.ServerIp, h.ServerPort);
+                }
+            }
+            foreach (var s in activeTask.Result ?? [])
+            {
+                if (!string.IsNullOrWhiteSpace(s.MatchId))
+                {
+                    matchMeta[s.MatchId.Trim()] = (s.Mode, s.Status, s.Player1Id, s.Player2Id, s.ServerIp, s.ServerPort);
+                }
+            }
+
+            static bool IsVirtualPlayerId(string? id)
+            {
+                if (string.IsNullOrWhiteSpace(id)) return true;
+                var lower = id.Trim().ToLowerInvariant();
+                return lower == "ai" || lower == "bot" || lower.StartsWith("ai_") || lower.StartsWith("bot_") || lower.StartsWith("story_");
+            }
+
+            var neededPlayerIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var f in rawFiles)
+            {
+                var mid = Path.GetFileNameWithoutExtension(f.Name);
+                if (matchMeta.TryGetValue(mid, out var meta))
+                {
+                    if (!IsVirtualPlayerId(meta.Player1Id)) neededPlayerIds.Add(meta.Player1Id);
+                    if (!IsVirtualPlayerId(meta.Player2Id)) neededPlayerIds.Add(meta.Player2Id);
+                }
+            }
+
+            var playerNames = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (neededPlayerIds.Count > 0)
+            {
+                var profileLookups = neededPlayerIds.Select(async pid =>
+                {
+                    var profile = await _profileService.GetByFilterAsync(p => p.PlayerId == pid);
+                    return (pid, username: profile?.Username);
+                });
+                var resolved = await Task.WhenAll(profileLookups);
+                foreach (var (pid, username) in resolved)
+                {
+                    if (!string.IsNullOrWhiteSpace(username))
+                    {
+                        playerNames[pid] = username.Trim();
+                    }
+                }
+            }
+
+            string? ResolveName(string? pid)
+            {
+                if (string.IsNullOrWhiteSpace(pid)) return null;
+                if (IsVirtualPlayerId(pid)) return "AI Opponent";
+                return playerNames.TryGetValue(pid, out var name) ? name : null;
+            }
+
+            var files = rawFiles.Select(f =>
+            {
+                var mid = Path.GetFileNameWithoutExtension(f.Name);
+                if (matchMeta.TryGetValue(mid, out var meta))
+                {
+                    return new MatchLogFileInfo(
+                        MatchId: mid,
+                        FileName: f.Name,
+                        FileSizeBytes: f.Length,
+                        LastModifiedUtc: f.LastWriteTimeUtc,
+                        CreatedAtUtc: f.CreationTimeUtc,
+                        Mode: meta.Mode,
+                        Status: meta.Status,
+                        Player1Id: meta.Player1Id,
+                        Player2Id: meta.Player2Id,
+                        Player1Name: ResolveName(meta.Player1Id),
+                        Player2Name: ResolveName(meta.Player2Id),
+                        ServerIp: meta.ServerIp,
+                        ServerPort: meta.ServerPort
+                    );
+                }
+
+                return new MatchLogFileInfo(
+                    MatchId: mid,
                     FileName: f.Name,
                     FileSizeBytes: f.Length,
                     LastModifiedUtc: f.LastWriteTimeUtc,
                     CreatedAtUtc: f.CreationTimeUtc
-                ))
-                .ToList();
+                );
+            }).ToList();
 
             return Ok(files);
         }

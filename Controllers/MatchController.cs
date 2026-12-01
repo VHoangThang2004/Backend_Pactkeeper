@@ -24,6 +24,7 @@ public class MatchController : ControllerBase
     private readonly IActionService _actionService;
     private readonly IUserPresenceTracker _presenceTracker;
     private readonly IRankingService _rankingService;
+    private readonly ITechnicalDiagnosticsService _diagnosticsService;
     private readonly ServerConfig _serverConfig;
 
     public MatchController(
@@ -36,6 +37,7 @@ public class MatchController : ControllerBase
         IActionService actionService,
         IUserPresenceTracker presenceTracker,
         IRankingService rankingService,
+        ITechnicalDiagnosticsService diagnosticsService,
         IOptions<ServerConfig> serverConfig)
     {
         _matchService = matchService;
@@ -47,6 +49,7 @@ public class MatchController : ControllerBase
         _actionService = actionService;
         _presenceTracker = presenceTracker;
         _rankingService = rankingService;
+        _diagnosticsService = diagnosticsService;
         _serverConfig = serverConfig.Value;
     }
 
@@ -600,6 +603,51 @@ public class MatchController : ControllerBase
         {
             return StatusCode(StatusCodes.Status500InternalServerError, new { message = $"Error reading log file: {ex.Message}" });
         }
+    }
+
+    [HttpPost("{matchId}/force-stop")]
+    [Authorize(Roles = "Admin,Server,Technical Support,Support")]
+    public async Task<IActionResult> ForceStopMatch(string matchId, [FromBody] ForceStopMatchRequestDto? dto = null)
+    {
+        if (string.IsNullOrWhiteSpace(matchId))
+            return BadRequest(new { message = "matchId is required." });
+
+        var cleanMatchId = matchId.Trim();
+        var match = await _matchService.GetByMatchIdAsync(cleanMatchId);
+        if (match == null)
+        {
+            return NotFound(new { message = $"Active match '{cleanMatchId}' was not found or has already ended." });
+        }
+
+        var actor = User.FindFirst(JwtRegisteredClaimNames.UniqueName)?.Value
+            ?? User.Identity?.Name
+            ?? "Admin";
+        var reason = string.IsNullOrWhiteSpace(dto?.Reason)
+            ? $"force-stopped by {actor}"
+            : $"force-stopped by {actor}: {dto.Reason.Trim()}";
+
+        match.Status = "cancelled";
+        await _historyService.ArchiveAsync(match);
+        await _matchService.TerminateMatchAsync(match, reason);
+
+        await _diagnosticsService.LogAsync(
+            category: "MATCHMAKING_ERROR",
+            severity: "WARN",
+            source: "MatchController.ForceStop",
+            message: $"Match {cleanMatchId} ({match.Mode}) force-stopped by {actor}.",
+            playerId: match.Player1Id,
+            matchId: cleanMatchId,
+            requestPath: HttpContext.Request.Path,
+            statusCode: 200,
+            details: $"Port {match.ServerPort}, PID {match.ProcessId}. Reason: {reason}");
+
+        return Ok(new
+        {
+            matchId = cleanMatchId,
+            status = "cancelled",
+            serverPort = match.ServerPort,
+            message = $"Match {cleanMatchId} force-stopped and archived."
+        });
     }
 
     [HttpPatch("{matchId}/status")]

@@ -7,12 +7,17 @@ public class MatchmakingService : BackgroundService
 {
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ServerConfig _serverConfig;
+    private readonly ITechnicalDiagnosticsService _diagnosticsService;
     private readonly HashSet<int> _activePorts = new();
 
-    public MatchmakingService(IServiceScopeFactory scopeFactory, IOptions<ServerConfig> serverConfig)
+    public MatchmakingService(
+        IServiceScopeFactory scopeFactory,
+        IOptions<ServerConfig> serverConfig,
+        ITechnicalDiagnosticsService diagnosticsService)
     {
         _scopeFactory = scopeFactory;
         _serverConfig = serverConfig.Value;
+        _diagnosticsService = diagnosticsService;
     }
 
     // -------------------------------------------------------
@@ -167,6 +172,14 @@ public class MatchmakingService : BackgroundService
         match.Status = "abandoned"; // archived with no result → no rewards / rating
         await scope.ServiceProvider.GetRequiredService<IMatchHistoryService>().ArchiveAsync(match);
         string heard = match.LastHeartbeatAt == null ? "never sent a heartbeat" : $"no heartbeat for {silentFor.TotalSeconds:0}s";
+        await scope.ServiceProvider.GetRequiredService<ITechnicalDiagnosticsService>().LogAsync(
+            category: "MATCHMAKING_ERROR",
+            severity: "WARN",
+            source: "MatchmakingService.EndAbandonedMatch",
+            message: $"Match {match.MatchId} ({match.Mode}) abandoned: {heard}.",
+            playerId: match.Player1Id,
+            matchId: match.MatchId,
+            details: $"Port {match.ServerPort}, PID {match.ProcessId}, last phase='{match.Phase}'");
         await matchService.TerminateMatchAsync(match, $"{heard} (last phase='{match.Phase}')");
     }
 
@@ -450,6 +463,13 @@ public class MatchmakingService : BackgroundService
         if (port == -1)
         {
             Console.WriteLine("[Matchmaking] No available ports for story match.");
+            await _diagnosticsService.LogAsync(
+                category: "MATCHMAKING_ERROR",
+                severity: "CRITICAL",
+                source: "MatchmakingService.CreateStoryMatch",
+                message: "No available UDP/TCP game ports for story match.",
+                playerId: playerId,
+                details: $"Chapter={chapterId}, Scene={sceneId}");
             return null;
         }
 
@@ -473,6 +493,14 @@ public class MatchmakingService : BackgroundService
         if (processId <= 0)
         {
             Console.WriteLine($"[Matchmaking] Failed to spawn story server for match {match.MatchId}");
+            await _diagnosticsService.LogAsync(
+                category: "MATCHMAKING_ERROR",
+                severity: "CRITICAL",
+                source: "MatchmakingService.SpawnServer",
+                message: $"Failed to spawn story headless server process on port {port}.",
+                playerId: playerId,
+                matchId: match.MatchId,
+                details: $"Chapter={chapterId}, Scene={sceneId}, MapId={mapId}");
             await matchService.DeleteAsync(match.MatchId);
             ReleasePort(port);
             return null;

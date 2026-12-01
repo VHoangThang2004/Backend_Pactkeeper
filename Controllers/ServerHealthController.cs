@@ -17,13 +17,16 @@ public class ServerHealthController : ControllerBase
     private const int SampleMs = 500;
     private readonly IMatchSessionService _matchSessionService;
     private readonly IMongoDatabase _database;
+    private readonly ApiTelemetryTracker _telemetryTracker;
 
     public ServerHealthController(
         IMatchSessionService matchSessionService,
-        IMongoDatabase database)
+        IMongoDatabase database,
+        ApiTelemetryTracker telemetryTracker)
     {
         _matchSessionService = matchSessionService;
         _database = database;
+        _telemetryTracker = telemetryTracker;
     }
 
     [HttpGet]
@@ -145,6 +148,7 @@ public class ServerHealthController : ControllerBase
                 pingMs = dbPingMs,
                 error = dbError
             },
+            api = _telemetryTracker.GetSnapshot(8),
             matchServers = matches
         });
     }

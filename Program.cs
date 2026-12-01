@@ -45,6 +45,8 @@ builder.Services.AddSingleton<IGridFSBucket>(sp =>
     }));
 
 builder.Services.AddSingleton<ServerState>();
+builder.Services.AddSingleton<ApiTelemetryTracker>();
+builder.Services.AddSingleton<ITechnicalDiagnosticsService, TechnicalDiagnosticsService>();
 
 builder.Services.AddScoped<IMongoRepository<PlayerProfile>>(sp =>
     new MongoRepository<PlayerProfile>(sp.GetRequiredService<IMongoDatabase>(), "PlayerProfiles"));
@@ -258,6 +260,55 @@ var app = builder.Build();
 app.UseSwagger();
 app.UseSwaggerUI();
 app.UseCors("AllowAll");
+
+// Track HTTP API latency, 4xx/5xx error rates, and persist unhandled 5xx system diagnostics
+app.Use(async (context, next) =>
+{
+    var tracker = context.RequestServices.GetRequiredService<ApiTelemetryTracker>();
+    var diagnostics = context.RequestServices.GetRequiredService<ITechnicalDiagnosticsService>();
+    var sw = System.Diagnostics.Stopwatch.StartNew();
+    try
+    {
+        await next();
+        sw.Stop();
+        var status = context.Response.StatusCode;
+        var path = context.Request.Path.Value;
+        tracker.Record(context.Request.Method, path, status, sw.Elapsed.TotalMilliseconds);
+
+        if (status >= 500 && !ApiTelemetryTracker.ShouldIgnorePath(path))
+        {
+            await diagnostics.LogAsync(
+                category: "SYSTEM_ERROR",
+                severity: "ERROR",
+                source: "HttpPipeline",
+                message: $"HTTP {status} returned for {context.Request.Method} {path}",
+                requestPath: path,
+                statusCode: status,
+                ipAddress: context.Connection.RemoteIpAddress?.ToString(),
+                details: $"Latency={Math.Round(sw.Elapsed.TotalMilliseconds, 1)}ms");
+        }
+    }
+    catch (Exception ex)
+    {
+        sw.Stop();
+        var path = context.Request.Path.Value;
+        tracker.Record(context.Request.Method, path, 500, sw.Elapsed.TotalMilliseconds);
+        if (!ApiTelemetryTracker.ShouldIgnorePath(path))
+        {
+            await diagnostics.LogAsync(
+                category: "SYSTEM_ERROR",
+                severity: "CRITICAL",
+                source: "UnhandledExceptionMiddleware",
+                message: $"Unhandled exception on {context.Request.Method} {path}: {ex.Message}",
+                requestPath: path,
+                statusCode: 500,
+                ipAddress: context.Connection.RemoteIpAddress?.ToString(),
+                details: ex.ToString());
+        }
+        throw;
+    }
+});
+
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();

@@ -21,6 +21,7 @@ public class PaymentController(
     IPlayerProfileService profileService,
     INotificationService notificationService,
     IActionService actionService,
+    ITechnicalDiagnosticsService diagnosticsService,
     IHubContext<SupportHub> hubContext) : ControllerBase
 {
     private readonly PayOSClient? _payOSClient = InitClient(configuration);
@@ -74,6 +75,15 @@ public class PaymentController(
             catch (Exception ex)
             {
                 Console.WriteLine($"[Payment] PayOS SDK error: {ex.Message}. Using mock.");
+                await diagnosticsService.LogAsync(
+                    category: "PAYMENT_ERROR",
+                    severity: "ERROR",
+                    source: "PaymentController.CreateOrder",
+                    message: $"PayOS SDK link creation failed: {ex.Message}",
+                    playerId: playerId,
+                    orderCode: orderCode,
+                    requestPath: HttpContext.Request.Path,
+                    details: $"Pack={pack.Name} ({pack.Id})");
                 checkoutUrl = $"https://checkout.payos.vn/oauth/iframe?id=mock_{orderCode}&amount={pack.PriceVnd}";
             }
         }
@@ -195,6 +205,78 @@ public class PaymentController(
         return Ok(result);
     }
 
+    // GET /api/payment/technical/issues — non-financial PayOS diagnostic order queue for Technical Support & Admin
+    // Intentionally omits VND Amount to keep business revenue separate from technical troubleshooting.
+    [HttpGet("technical/issues")]
+    [Authorize(Roles = "Admin,Technical Support,Support")]
+    public async Task<ActionResult<List<TechnicalPaymentOrderDto>>> GetTechnicalPaymentIssues(
+        [FromQuery] string? status = null,
+        [FromQuery] string? search = null,
+        [FromQuery] int limit = 150)
+    {
+        var orders = await orderService.GetAllOrdersAsync();
+        var now = DateTime.UtcNow;
+
+        IEnumerable<PurchaseOrder> filtered = orders.OrderByDescending(o => o.CreatedAt);
+        var normalizedStatus = (status ?? "ALL").Trim().ToUpperInvariant();
+
+        if (normalizedStatus == "ISSUES")
+        {
+            filtered = filtered.Where(o => o.Status != PurchaseOrderStatus.Confirmed);
+        }
+        else if (normalizedStatus == "PENDING")
+        {
+            filtered = filtered.Where(o => o.Status == PurchaseOrderStatus.Pending);
+        }
+        else if (normalizedStatus == "CANCELLED")
+        {
+            filtered = filtered.Where(o => o.Status == PurchaseOrderStatus.Cancelled);
+        }
+        else if (normalizedStatus == "PAID")
+        {
+            filtered = filtered.Where(o => o.Status == PurchaseOrderStatus.Confirmed);
+        }
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var q = search.Trim();
+            filtered = filtered.Where(o =>
+                o.OrderCode.ToString().Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                (o.PlayerId?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                (o.TopUpPackId?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false));
+        }
+
+        var take = limit <= 0 ? 500 : Math.Clamp(limit, 1, 500);
+
+        var result = filtered
+            .Take(take)
+            .Select(o =>
+            {
+                var ageMinutes = Math.Max(0, Math.Round((now - o.CreatedAt).TotalMinutes, 1));
+                var isExpiredWindow = o.Status == PurchaseOrderStatus.Pending && ageMinutes > 15;
+                var statusText = o.Status == PurchaseOrderStatus.Confirmed
+                    ? "PAID"
+                    : (o.Status == PurchaseOrderStatus.Cancelled ? "CANCELLED" : "PENDING");
+
+                return new TechnicalPaymentOrderDto(
+                    OrderCode: o.OrderCode,
+                    GemsAmount: o.GemsAmount,
+                    Status: statusText,
+                    CreatedAt: o.CreatedAt,
+                    ConfirmedAt: o.ConfirmedAt,
+                    PlayerId: o.PlayerId,
+                    TopUpPackId: o.TopUpPackId,
+                    Id: o.Id,
+                    AgeMinutes: ageMinutes,
+                    IsExpiredWindow: isExpiredWindow,
+                    HasCheckoutUrl: !string.IsNullOrWhiteSpace(o.CheckoutUrl)
+                );
+            })
+            .ToList();
+
+        return Ok(result);
+    }
+
     // POST /api/payment/cancel-order/{orderCode} — Cancel a pending order immediately
     [HttpPost("cancel-order/{orderCode}")]
     public async Task<IActionResult> CancelOrder(long orderCode)
@@ -203,9 +285,9 @@ public class PaymentController(
         if (order == null) return NotFound(new { message = "Order not found." });
 
         var playerId = User.FindFirst("PlayerId")?.Value;
-        var isAdmin = User.IsInRole("Admin");
+        var isPrivilegedStaff = User.IsInRole("Admin") || User.IsInRole("Technical Support") || User.IsInRole("Support");
 
-        if (!isAdmin && order.PlayerId != playerId)
+        if (!isPrivilegedStaff && order.PlayerId != playerId)
         {
             return Forbid();
         }
@@ -282,6 +364,14 @@ public class PaymentController(
             catch (Exception ex)
             {
                 Console.WriteLine($"[Sync] PayOS GetAsync error: {ex.Message}");
+                await diagnosticsService.LogAsync(
+                    category: "PAYMENT_ERROR",
+                    severity: "ERROR",
+                    source: "PaymentController.SyncOrder",
+                    message: $"PayOS reconciliation failed: {ex.Message}",
+                    playerId: order.PlayerId,
+                    orderCode: orderCode,
+                    requestPath: HttpContext.Request.Path);
             }
         }
         else
@@ -315,6 +405,13 @@ public class PaymentController(
         catch (Exception ex)
         {
             Console.WriteLine($"[Webhook] Rejected unverified webhook: {ex.Message}");
+            await diagnosticsService.LogAsync(
+                category: "PAYMENT_ERROR",
+                severity: "WARN",
+                source: "PaymentController.WebhookVerify",
+                message: $"Rejected unverified PayOS webhook: {ex.Message}",
+                requestPath: HttpContext.Request.Path,
+                statusCode: 400);
             return BadRequest();
         }
 
@@ -339,6 +436,15 @@ public class PaymentController(
         catch (Exception ex)
         {
             Console.WriteLine($"[Webhook] Error: {ex.Message}");
+            await diagnosticsService.LogAsync(
+                category: "PAYMENT_ERROR",
+                severity: "CRITICAL",
+                source: "PaymentController.Webhook",
+                message: $"PayOS webhook processing exception: {ex.Message}",
+                orderCode: data.OrderCode,
+                requestPath: HttpContext.Request.Path,
+                statusCode: 400,
+                details: ex.ToString());
             return BadRequest();
         }
 
@@ -440,4 +546,17 @@ public record TransactionHistoryDto(
     string TopUpPackId,
     string Id,
     string? CheckoutUrl = null
+);
+public record TechnicalPaymentOrderDto(
+    long OrderCode,
+    int GemsAmount,
+    string Status,
+    DateTime CreatedAt,
+    DateTime? ConfirmedAt,
+    string PlayerId,
+    string TopUpPackId,
+    string Id,
+    double AgeMinutes,
+    bool IsExpiredWindow,
+    bool HasCheckoutUrl
 );

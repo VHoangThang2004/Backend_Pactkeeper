@@ -90,6 +90,8 @@ public record MatchLogResponseDto(
     DateTime? RetrievedAt = null
 );
 
+public record ForceStopMatchRequestDto(string? Reason = null);
+
 public record MatchLogFileInfo(
     string MatchId,
     string FileName,

@@ -21,6 +21,7 @@ public class AuthController : ControllerBase
     private readonly ISteamAuthService _steamAuthService;
     private readonly IGoogleAuthService _googleAuthService;
     private readonly IConfiguration _configuration;
+    private readonly ITechnicalDiagnosticsService _diagnosticsService;
 
     private static readonly HttpClient _sharedHttpClient = new();
     private static readonly ConcurrentDictionary<string, (AuthResponseDto Response, DateTime ExpiresAtUtc)> _pendingLoginCodes = new();
@@ -49,12 +50,14 @@ public class AuthController : ControllerBase
         IAuthService authService,
         ISteamAuthService steamAuthService,
         IGoogleAuthService googleAuthService,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        ITechnicalDiagnosticsService diagnosticsService)
     {
         _authService = authService;
         _steamAuthService = steamAuthService;
         _googleAuthService = googleAuthService;
         _configuration = configuration;
+        _diagnosticsService = diagnosticsService;
     }
 
     [HttpPost("login")]
@@ -67,6 +70,17 @@ public class AuthController : ControllerBase
         {
             return Ok(response);
         }
+
+        await _diagnosticsService.LogAsync(
+            category: "LOGIN_ERROR",
+            severity: statusCode == 403 ? "WARN" : "ERROR",
+            source: "AuthController.Login",
+            message: errorMessage ?? (statusCode == 403 ? "Account access restricted." : "Invalid login credentials."),
+            username: dto.Username,
+            requestPath: HttpContext.Request.Path,
+            statusCode: statusCode == 403 ? 403 : 401,
+            ipAddress: ipAddress,
+            details: string.IsNullOrWhiteSpace(userAgent) ? null : $"UA: {userAgent}");
 
         if (statusCode == 403)
         {
@@ -131,14 +145,34 @@ public class AuthController : ControllerBase
     public async Task<ActionResult<AuthResponseDto>> SteamLogin([FromBody] SteamLoginDto dto)
     {
         var response = await _steamAuthService.LoginWithSteamAsync(dto);
-        return response != null ? Ok(response) : Unauthorized();
+        if (response != null) return Ok(response);
+
+        await _diagnosticsService.LogAsync(
+            category: "LOGIN_ERROR",
+            severity: "ERROR",
+            source: "AuthController.SteamLogin",
+            message: "Steam authentication failed or account blocked.",
+            requestPath: HttpContext.Request.Path,
+            statusCode: 401,
+            ipAddress: GetClientIpAddress());
+        return Unauthorized();
     }
 
     [HttpPost("google")]
     public async Task<ActionResult<AuthResponseDto>> GoogleLogin([FromBody] GoogleLoginDto dto)
     {
         var response = await _googleAuthService.LoginWithGoogleAsync(dto);
-        return response != null ? Ok(response) : Unauthorized();
+        if (response != null) return Ok(response);
+
+        await _diagnosticsService.LogAsync(
+            category: "LOGIN_ERROR",
+            severity: "ERROR",
+            source: "AuthController.GoogleLogin",
+            message: "Google ID token authentication failed or account blocked.",
+            requestPath: HttpContext.Request.Path,
+            statusCode: 401,
+            ipAddress: GetClientIpAddress());
+        return Unauthorized();
     }
 
     // PATCH /api/auth/username
@@ -274,6 +308,15 @@ public class AuthController : ControllerBase
         catch (Exception ex)
         {
             Console.WriteLine($"[GoogleCallback] Exception: {ex}");
+            await _diagnosticsService.LogAsync(
+                category: "LOGIN_ERROR",
+                severity: "CRITICAL",
+                source: "AuthController.GoogleCallback",
+                message: $"Google OAuth callback exception: {ex.Message}",
+                requestPath: HttpContext.Request.Path,
+                statusCode: 500,
+                ipAddress: GetClientIpAddress(),
+                details: ex.ToString());
             if (resolvedState == "pc")
                 return Redirect("http://localhost:5000/callback?error=server_error");
             return StatusCode(500, "Đã xảy ra lỗi trong quá trình xác thực Google.");

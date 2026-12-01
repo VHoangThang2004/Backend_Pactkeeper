@@ -34,6 +34,7 @@ public static class AdminSecurityHelper
         "content.manage",
         "payments.view",
         "payments.manage",
+        "payments.troubleshoot",
         "support.chat",
         "security.accounts",
         "security.roles",
@@ -111,6 +112,7 @@ public static class AdminSecurityHelper
                 "server.killswitch",
                 "matches.view",
                 "matches.logs",
+                "payments.troubleshoot",
                 "support.chat"
             ],
             IsSystemDefault = true,

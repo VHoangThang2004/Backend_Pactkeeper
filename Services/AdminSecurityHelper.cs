@@ -83,7 +83,7 @@ public static class AdminSecurityHelper
         new AdminRoleDefinition
         {
             Name = "Admin",
-            Description = "High Counsel sovereign authority across treasury, accounts, security governance, game content, and emergency controls.",
+            Description = "Full system access & governance",
             Permissions = [.. AllPermissions],
             IsSystemDefault = true,
             UpdatedAt = DateTime.UtcNow
@@ -91,7 +91,7 @@ public static class AdminSecurityHelper
         new AdminRoleDefinition
         {
             Name = "Moderator",
-            Description = "Player Moderation specialist managing player directory, profile inspection, match behavior review, and disciplinary sanctions (no server/content config by default; Admin may assign extra permissions).",
+            Description = "Players, matches & discipline",
             Permissions =
             [
                 "players.view",
@@ -106,7 +106,7 @@ public static class AdminSecurityHelper
         new AdminRoleDefinition
         {
             Name = "Technical Support",
-            Description = "Technical Operations specialist monitoring infrastructure status, dedicated match diagnostics, emergency overrides, and live player support.",
+            Description = "Server health, logs & support",
             Permissions =
             [
                 "dashboard.view",

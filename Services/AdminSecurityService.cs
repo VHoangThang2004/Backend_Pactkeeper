@@ -349,6 +349,66 @@ public class AdminSecurityService : IAdminSecurityService
         });
     }
 
+    public async Task<ServiceResult<object>> DeleteAdminAccountAsync(
+        string accountId,
+        string actorId,
+        string? rationale,
+        string actorUsername,
+        string actorRole)
+    {
+        var target = await FindStaffUserByIdAsync(accountId);
+        if (target == null)
+        {
+            return new(false, 404, ErrorMessage: $"Account '{accountId}' was not found.");
+        }
+
+        if (target.Id == actorId)
+        {
+            return new(false, 400, ErrorMessage: "Cannot delete your own currently active account.");
+        }
+
+        if (IsHighCounselAdmin(target.Role))
+        {
+            var otherActiveAdmins = await CountOtherActiveAdminsAsync(target.Id);
+            if (otherActiveAdmins == 0)
+            {
+                return new(false, 400, ErrorMessage: "Cannot delete the last active Admin account.");
+            }
+        }
+
+        var beforeSnapshot = new
+        {
+            username = target.Username,
+            email = target.Email,
+            role = target.Role,
+            status = AdminSecurityHelper.NormalizeAccountStatus(target.AccountStatus)
+        };
+
+        await _userRepository.DeleteAsync(target.Id);
+        _permissionCache.Invalidate();
+
+        await AdminSecurityHelper.TryRecordAuditAsync(_auditRepository, new AdminAuditLog
+        {
+            Timestamp = DateTime.UtcNow,
+            ActorUsername = actorUsername,
+            ActorRole = actorRole,
+            Action = "ADMIN_ACCOUNT_DELETED",
+            Category = "SECURITY",
+            Severity = "CRITICAL",
+            TargetType = "Account",
+            TargetId = target.Id,
+            TargetLabel = target.Username,
+            Rationale = rationale?.Trim(),
+            BeforeStateJson = AdminSecurityHelper.SerializeObjectState(beforeSnapshot),
+            Status = "SUCCESS"
+        });
+
+        return new(true, 200, new
+        {
+            message = $"Account '{target.Username}' deleted."
+        });
+    }
+
     public async Task<List<AdminRoleDto>> GetRolesAsync()
     {
         var roles = await EnsureAndGetRolesAsync();

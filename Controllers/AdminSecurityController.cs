@@ -72,6 +72,15 @@ public class AdminSecurityController : ControllerBase
         return ToActionResult(result);
     }
 
+    [HttpDelete("accounts/{id}")]
+    public async Task<IActionResult> DeleteAccount(string id, [FromQuery] string? rationale = null)
+    {
+        var actorId = GetActorId();
+        var (actorUsername, actorRole) = GetActorIdentity();
+        var result = await _securityService.DeleteAdminAccountAsync(id, actorId, rationale, actorUsername, actorRole);
+        return ToActionResult(result);
+    }
+
     [HttpGet("roles")]
     public async Task<ActionResult<List<AdminRoleDto>>> GetRoles()
     {

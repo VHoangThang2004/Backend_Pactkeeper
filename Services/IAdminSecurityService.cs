@@ -38,6 +38,12 @@ public interface IAdminSecurityService
         RevokeSessionsRequestDto? dto,
         string actorUsername,
         string actorRole);
+    Task<ServiceResult<object>> DeleteAdminAccountAsync(
+        string accountId,
+        string actorId,
+        string? rationale,
+        string actorUsername,
+        string actorRole);
 
     Task<List<AdminRoleDto>> GetRolesAsync();
     Task<ServiceResult<AdminRoleDto>> CreateRoleAsync(

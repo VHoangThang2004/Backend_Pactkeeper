@@ -55,5 +55,8 @@ public class MatchResultData
     public int Player1RatingDelta { get; set; } = 0;
     public int Player2RatingDelta { get; set; } = 0;
     public bool HasRatingDelta { get; set; } = false;
+    public int Player1ExpGained { get; set; } = 0;
+    public int Player2ExpGained { get; set; } = 0;
+    public bool HasExpReward { get; set; } = false;
     public List<AfterMatchPlayerData> AfterMatchTeamData { get; set; } = [];
 }

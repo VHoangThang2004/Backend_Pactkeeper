@@ -488,8 +488,9 @@ public class PlayerController : ControllerBase
             }
         }
 
-        profile.Level = Math.Max(1, dto.Level);
+        profile.Level = Math.Clamp(dto.Level, PlayerLevelProgression.MinLevel, PlayerLevelProgression.MaxLevel);
         profile.Experience = Math.Max(0, dto.Experience);
+        PlayerLevelProgression.ApplyExperience(profile, 0);
         profile.Gold = Math.Max(0, dto.Gold);
         profile.Gems = Math.Max(0, dto.Gems);
         profile.Rating = Math.Max(0, dto.Rating);

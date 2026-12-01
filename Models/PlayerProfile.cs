@@ -14,6 +14,15 @@ public class PlayerProfile
     public string Username { get; set; } = string.Empty;
     public int Level { get; set; } = 1;
     public int Experience { get; set; } = 0;
+
+    [BsonIgnore]
+    public int MaxExperience => PlayerLevelProgression.GetRequiredExpForNextLevel(Level);
+
+    [BsonIgnore]
+    public int MaxLevel => PlayerLevelProgression.MaxLevel;
+
+    [BsonIgnore]
+    public bool IsMaxLevel => Level >= PlayerLevelProgression.MaxLevel;
     public int Gold { get; set; } = 0;
     public int Gems { get; set; } = 0;
     public int Rating { get; set; } = 0;

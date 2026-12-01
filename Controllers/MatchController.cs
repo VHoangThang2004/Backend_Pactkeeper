@@ -158,7 +158,10 @@ public class MatchController : ControllerBase
                     history.Result.ForfeitPlayerId,
                     history.Result.Player1RatingDelta,
                     history.Result.Player2RatingDelta,
-                    history.Result.HasRatingDelta)
+                    history.Result.HasRatingDelta,
+                    history.Result.Player1ExpGained,
+                    history.Result.Player2ExpGained,
+                    history.Result.HasExpReward)
                 : null,
             history.CompletedAt,
             history.Mode
@@ -699,6 +702,42 @@ public class MatchController : ControllerBase
                         int p2Gems = (p2UnitsDefeated + p2Data.UnitsAlive) * 10;
                         await _profileService.AddGemsAsync(match.Player1Id, p1Gems);
                         await _profileService.AddGemsAsync(match.Player2Id, p2Gems);
+                    }
+
+                    // Award EXP and process level-ups for random matches (mode == "pvp")
+                    if (string.Equals(match.Mode, "pvp", StringComparison.OrdinalIgnoreCase) && dto.Result != null)
+                    {
+                        string winnerId = dto.Result.WinnerId ?? string.Empty;
+                        bool isDraw = string.IsNullOrEmpty(winnerId);
+                        bool isForfeit = dto.Result.IsForfeit;
+                        string forfeitId = dto.Result.ForfeitPlayerId ?? string.Empty;
+                        int totalInstants = dto.Result.TotalInstants;
+
+                        bool p1Forfeited = isForfeit && !string.IsNullOrEmpty(forfeitId) && forfeitId == match.Player1Id;
+                        bool p2Forfeited = isForfeit && !string.IsNullOrEmpty(forfeitId) && forfeitId == match.Player2Id;
+
+                        bool p1Won = !isDraw && (isForfeit && !string.IsNullOrEmpty(forfeitId)
+                            ? !p1Forfeited
+                            : winnerId == match.Player1Id);
+                        bool p2Won = !isDraw && (isForfeit && !string.IsNullOrEmpty(forfeitId)
+                            ? !p2Forfeited
+                            : winnerId == match.Player2Id);
+
+                        int p1ExpGain = PlayerLevelProgression.CalculateRandomMatchExp(
+                            p1Won, isDraw, p1Forfeited, isForfeit, p1UnitsDefeated, p1Data.UnitsAlive, totalInstants);
+                        int p2ExpGain = PlayerLevelProgression.CalculateRandomMatchExp(
+                            p2Won, isDraw, p2Forfeited, isForfeit, p2UnitsDefeated, p2Data.UnitsAlive, totalInstants);
+
+                        var p1ExpResult = await _profileService.AddExperienceAsync(match.Player1Id, p1ExpGain);
+                        var p2ExpResult = await _profileService.AddExperienceAsync(match.Player2Id, p2ExpGain);
+
+                        dto.Result.Player1ExpGained = p1ExpResult.ExpAdded;
+                        dto.Result.Player2ExpGained = p2ExpResult.ExpAdded;
+                        dto.Result.HasExpReward = true;
+
+                        Console.WriteLine($"[Match] Random match {matchId} EXP update: " +
+                                          $"{match.Player1Id} (+{p1ExpResult.ExpAdded} EXP, Lv.{p1ExpResult.OldLevel}->{p1ExpResult.NewLevel}, exp={p1ExpResult.CurrentExp}), " +
+                                          $"{match.Player2Id} (+{p2ExpResult.ExpAdded} EXP, Lv.{p2ExpResult.OldLevel}->{p2ExpResult.NewLevel}, exp={p2ExpResult.CurrentExp})");
                     }
 
                     // Update ratings and rank tiers for ranked matches

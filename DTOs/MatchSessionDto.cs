@@ -55,7 +55,10 @@ public record MatchResultDataDto(
     string? ForfeitPlayerId = null,
     int Player1RatingDelta = 0,
     int Player2RatingDelta = 0,
-    bool HasRatingDelta = false
+    bool HasRatingDelta = false,
+    int Player1ExpGained = 0,
+    int Player2ExpGained = 0,
+    bool HasExpReward = false
 );
 
 public record MatchHistoryDto(

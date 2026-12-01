@@ -294,6 +294,16 @@ public class PlayerProfileService : IPlayerProfileService
         await _repository.UpdateAsync(profile.Id, profile);
     }
 
+    public async Task<(int ExpAdded, int OldLevel, int NewLevel, int CurrentExp)> AddExperienceAsync(string playerId, int expAmount)
+    {
+        var profile = await _repository.GetByFilterAsync(p => p.PlayerId == playerId);
+        if (profile == null) return (0, 1, 1, 0);
+
+        var result = PlayerLevelProgression.ApplyExperience(profile, expAmount);
+        await _repository.UpdateAsync(profile.Id, profile);
+        return result;
+    }
+
     public async Task<(bool Success, string? Error)> SetAvatarAsync(string playerId, int avatarId)
     {
         if (avatarId < 0)

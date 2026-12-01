@@ -501,7 +501,7 @@ public class StoryController : ControllerBase
     // GET /api/story/admin/player/{playerId} — inspect a player's latest unlocked story checkpoint
     // -------------------------------------------------------
     [HttpGet("admin/player/{playerId}")]
-    [Authorize(Roles = "Admin,Moderator,Technical Support,Support")]
+    [RequirePermission("players.view")]
     public async Task<ActionResult<List<AdminStoryProgressDto>>> GetPlayerStoryProgress(
         string playerId,
         [FromServices] IMongoRepository<StoryProgress> storyRepository)
@@ -533,7 +533,7 @@ public class StoryController : ControllerBase
     // GET /api/story/admin/summary — server-wide completion overview per Chapter & Scene
     // -------------------------------------------------------
     [HttpGet("admin/summary")]
-    [Authorize(Roles = "Admin,Moderator,Technical Support,Support")]
+    [RequirePermission("players.view")]
     public async Task<ActionResult<List<AdminChapterSummaryDto>>> GetStoryCompletionSummary(
         [FromServices] IMongoRepository<StoryProgress> storyRepository)
     {

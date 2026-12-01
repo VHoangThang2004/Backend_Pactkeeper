@@ -1,0 +1,35 @@
+using GameInventoryApi.Models;
+
+namespace GameInventoryApi.Services;
+
+public record UpdateSystemConfigRequestDto(
+    bool MaintenanceMode,
+    string? MaintenanceTitle,
+    string? MaintenanceMessage,
+    DateTime? MaintenanceEstimatedEndUtc,
+    int MatchmakingMaxQueueSeconds,
+    int MaxConcurrentMatches,
+    bool EnableRankedQueue,
+    bool EnableFriendlyMatches,
+    bool EnableGachaSummons,
+    bool EnableTopUpStore,
+    string? Rationale = null
+);
+
+public record PublicSystemConfigDto(
+    bool MaintenanceMode,
+    string MaintenanceTitle,
+    string MaintenanceMessage,
+    DateTime? MaintenanceEstimatedEndUtc,
+    bool EnableRankedQueue,
+    bool EnableFriendlyMatches,
+    bool EnableGachaSummons,
+    bool EnableTopUpStore,
+    DateTime UpdatedAt
+);
+
+public interface ISystemConfigService
+{
+    Task<SystemConfig> GetConfigAsync();
+    Task<SystemConfig> UpdateConfigAsync(UpdateSystemConfigRequestDto dto, string actorUsername, string actorRole);
+}

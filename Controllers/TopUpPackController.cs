@@ -49,7 +49,7 @@ public class TopUpPackController : ControllerBase
 
     // GET /api/topuppack/all  — all packs including unavailable, admin only
     [HttpGet("all")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("payments.view", "payments.manage")]
     public async Task<ActionResult<List<TopUpPackDto>>> GetAll()
     {
         var packs = await _service.GetAllAsync();
@@ -86,7 +86,7 @@ public class TopUpPackController : ControllerBase
 
     // POST /api/topuppack
     [HttpPost]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("payments.manage")]
     public async Task<ActionResult<TopUpPackDto>> Create([FromBody] CreateTopUpPackDto dto)
     {
         var pack = new TopUpPack
@@ -114,7 +114,7 @@ public class TopUpPackController : ControllerBase
 
     // PUT /api/topuppack/{id}
     [HttpPut("{id}")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("payments.manage")]
     public async Task<ActionResult<TopUpPackDto>> Update(string id, [FromBody] UpdateTopUpPackDto dto)
     {
         var updated = await _service.UpdateAsync(id, new TopUpPack
@@ -144,7 +144,7 @@ public class TopUpPackController : ControllerBase
 
     // PATCH /api/topuppack/{id}/availability
     [HttpPatch("{id}/availability")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("payments.manage")]
     public async Task<IActionResult> UpdateAvailability(string id, [FromBody] UpdateTopUpPackAvailabilityDto dto)
     {
         var pack = await _service.GetByIdAsync(id);
@@ -155,7 +155,7 @@ public class TopUpPackController : ControllerBase
 
     // DELETE /api/topuppack/{id}
     [HttpDelete("{id}")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("payments.manage")]
     public async Task<IActionResult> Delete(string id)
     {
         var pack = await _service.GetByIdAsync(id);

@@ -25,7 +25,7 @@ public class AnalyticsController : ControllerBase
     /// Filterable by patchVersion, mode, and fromDate / toDate.
     /// </summary>
     [HttpGet("balance")]
-    [Authorize(Roles = "Admin,Moderator")]
+    [RequirePermission("balance.view", "balance.manage")]
     public async Task<ActionResult<BalanceAnalyticsResponseDto>> GetBalance(
         [FromQuery] string? patchVersion,
         [FromQuery] string? mode,
@@ -49,7 +49,7 @@ public class AnalyticsController : ControllerBase
     /// Telemetry ingestion endpoint for game servers and telemetry collectors.
     /// </summary>
     [HttpPost("telemetry")]
-    [Authorize(Roles = "Server,Admin,Moderator")]
+    [RequirePermission(true, "balance.manage")]
     public async Task<ActionResult<MatchUnitTelemetry>> IngestTelemetry([FromBody] MatchUnitTelemetry telemetry)
     {
         if (telemetry == null || telemetry.Units == null || telemetry.Units.Count == 0)

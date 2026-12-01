@@ -11,17 +11,20 @@ public class AdminSecurityService : IAdminSecurityService
     private readonly IMongoRepository<AdminRoleDefinition> _roleRepository;
     private readonly IMongoRepository<AdminAuditLog> _auditRepository;
     private readonly IMongoRepository<AdminLoginHistory> _loginHistoryRepository;
+    private readonly IRolePermissionCache _permissionCache;
 
     public AdminSecurityService(
         IMongoRepository<User> userRepository,
         IMongoRepository<AdminRoleDefinition> roleRepository,
         IMongoRepository<AdminAuditLog> auditRepository,
-        IMongoRepository<AdminLoginHistory> loginHistoryRepository)
+        IMongoRepository<AdminLoginHistory> loginHistoryRepository,
+        IRolePermissionCache permissionCache)
     {
         _userRepository = userRepository;
         _roleRepository = roleRepository;
         _auditRepository = auditRepository;
         _loginHistoryRepository = loginHistoryRepository;
+        _permissionCache = permissionCache;
     }
 
     public async Task<List<AdminAccountDto>> GetAdminAccountsAsync()
@@ -30,7 +33,7 @@ public class AdminSecurityService : IAdminSecurityService
         var roles = await EnsureAndGetRolesAsync();
 
         return users
-            .Where(u => !IsPlayerAccount(u))
+            .Where(IsManagedStaffAccount)
             .OrderByDescending(u => string.Equals(AdminSecurityHelper.NormalizeRoleName(u.Role), "Admin", StringComparison.OrdinalIgnoreCase))
             .ThenBy(u => u.Username, StringComparer.OrdinalIgnoreCase)
             .Select(u => MapAccountToDto(u, roles))
@@ -56,17 +59,16 @@ public class AdminSecurityService : IAdminSecurityService
         var roles = await EnsureAndGetRolesAsync();
         var normalizedRole = AdminSecurityHelper.NormalizeRoleName(dto.Role);
         if (string.IsNullOrEmpty(normalizedRole) ||
-            string.Equals(normalizedRole, "Player", StringComparison.OrdinalIgnoreCase))
+            string.Equals(normalizedRole, "Player", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(normalizedRole, "Server", StringComparison.OrdinalIgnoreCase))
         {
-            return new(false, 400, ErrorMessage: "Cannot create a Player account through High Counsel provisioning.");
+            return new(false, 400, ErrorMessage: "Staff role must be within Admin, Moderator, Technical Support, or a custom staff role.");
         }
 
         var matchedRole = roles.FirstOrDefault(r =>
             string.Equals(AdminSecurityHelper.NormalizeRoleName(r.Name), normalizedRole, StringComparison.OrdinalIgnoreCase));
 
-        var canonicalRole = matchedRole?.Name
-            ?? (string.Equals(normalizedRole, "Server", StringComparison.OrdinalIgnoreCase) ? "Server" : null);
-
+        var canonicalRole = matchedRole?.Name;
         if (canonicalRole == null)
         {
             return new(false, 400, ErrorMessage: $"Role '{dto.Role}' does not exist.");
@@ -79,7 +81,7 @@ public class AdminSecurityService : IAdminSecurityService
         }
 
         var email = string.IsNullOrWhiteSpace(dto.Email) ? null : dto.Email.Trim();
-        var customPerms = AdminSecurityHelper.SanitizePermissions(dto.CustomPermissions);
+        var customPerms = AdminSecurityHelper.EnforceRolePermissionBoundaries(canonicalRole, dto.CustomPermissions);
         var newUser = new User
         {
             Username = username,
@@ -94,6 +96,7 @@ public class AdminSecurityService : IAdminSecurityService
         };
 
         await _userRepository.CreateAsync(newUser);
+        _permissionCache.Invalidate();
 
         await AdminSecurityHelper.TryRecordAuditAsync(_auditRepository, new AdminAuditLog
         {
@@ -136,17 +139,16 @@ public class AdminSecurityService : IAdminSecurityService
         var roles = await EnsureAndGetRolesAsync();
         var normalizedNewRole = AdminSecurityHelper.NormalizeRoleName(dto.Role);
         if (string.IsNullOrEmpty(normalizedNewRole) ||
-            string.Equals(normalizedNewRole, "Player", StringComparison.OrdinalIgnoreCase))
+            string.Equals(normalizedNewRole, "Player", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(normalizedNewRole, "Server", StringComparison.OrdinalIgnoreCase))
         {
-            return new(false, 400, ErrorMessage: "Target role cannot be empty or Player.");
+            return new(false, 400, ErrorMessage: "Target role cannot be empty, Player, or internal Server.");
         }
 
         var matchedRole = roles.FirstOrDefault(r =>
             string.Equals(AdminSecurityHelper.NormalizeRoleName(r.Name), normalizedNewRole, StringComparison.OrdinalIgnoreCase));
 
-        var canonicalRole = matchedRole?.Name
-            ?? (string.Equals(normalizedNewRole, "Server", StringComparison.OrdinalIgnoreCase) ? "Server" : null);
-
+        var canonicalRole = matchedRole?.Name;
         if (canonicalRole == null)
         {
             return new(false, 400, ErrorMessage: $"Role '{dto.Role}' does not exist.");
@@ -168,8 +170,10 @@ public class AdminSecurityService : IAdminSecurityService
         }
 
         target.Role = canonicalRole;
+        target.CustomPermissions = AdminSecurityHelper.EnforceRolePermissionBoundaries(canonicalRole, target.CustomPermissions);
         target.TokenVersion += 1;
         await _userRepository.UpdateAsync(target.Id, target);
+        _permissionCache.Invalidate();
 
         await AdminSecurityHelper.TryRecordAuditAsync(_auditRepository, new AdminAuditLog
         {
@@ -349,9 +353,10 @@ public class AdminSecurityService : IAdminSecurityService
     {
         var roles = await EnsureAndGetRolesAsync();
         var users = await _userRepository.GetAllAsync();
-        var staffUsers = users.Where(u => !IsPlayerAccount(u)).ToList();
+        var staffUsers = users.Where(IsManagedStaffAccount).ToList();
 
         return roles
+            .Where(r => !string.Equals(AdminSecurityHelper.NormalizeRoleName(r.Name), "Server", StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(r => r.IsSystemDefault)
             .ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
             .Select(r => MapRoleToDto(r, staffUsers))
@@ -384,10 +389,10 @@ public class AdminSecurityService : IAdminSecurityService
             return new(false, 409, ErrorMessage: $"Role '{name}' already exists.");
         }
 
-        var sanitizedPerms = AdminSecurityHelper.SanitizePermissions(dto.Permissions);
+        var sanitizedPerms = AdminSecurityHelper.EnforceRolePermissionBoundaries(name, dto.Permissions);
         if (sanitizedPerms.Count == 0)
         {
-            return new(false, 400, ErrorMessage: "Select at least one valid permission for the custom role.");
+            return new(false, 400, ErrorMessage: "Select at least one valid non-governance permission for the custom role.");
         }
 
         var created = new AdminRoleDefinition
@@ -400,6 +405,7 @@ public class AdminSecurityService : IAdminSecurityService
         };
 
         await _roleRepository.CreateAsync(created);
+        _permissionCache.Invalidate();
 
         await AdminSecurityHelper.TryRecordAuditAsync(_auditRepository, new AdminAuditLog
         {
@@ -444,16 +450,7 @@ public class AdminSecurityService : IAdminSecurityService
             return new(false, 404, ErrorMessage: $"Role '{roleId}' was not found.");
         }
 
-        var sanitized = AdminSecurityHelper.SanitizePermissions(dto.Permissions);
-        if (string.Equals(AdminSecurityHelper.NormalizeRoleName(role.Name), "Admin", StringComparison.OrdinalIgnoreCase))
-        {
-            var mergedAdmin = new HashSet<string>(sanitized, StringComparer.OrdinalIgnoreCase);
-            foreach (var required in AdminSecurityHelper.AdminCriticalPermissions)
-            {
-                mergedAdmin.Add(required);
-            }
-            sanitized = AdminSecurityHelper.AllPermissions.Where(mergedAdmin.Contains).ToList();
-        }
+        var sanitized = AdminSecurityHelper.EnforceRolePermissionBoundaries(role.Name, dto.Permissions);
 
         var oldPermissions = new List<string>(role.Permissions);
         role.Permissions = sanitized;
@@ -464,6 +461,7 @@ public class AdminSecurityService : IAdminSecurityService
         role.UpdatedAt = DateTime.UtcNow;
 
         await _roleRepository.UpdateAsync(role.Id, role);
+        _permissionCache.Invalidate();
 
         await AdminSecurityHelper.TryRecordAuditAsync(_auditRepository, new AdminAuditLog
         {
@@ -483,7 +481,7 @@ public class AdminSecurityService : IAdminSecurityService
         });
 
         var users = await _userRepository.GetAllAsync();
-        var staffUsers = users.Where(u => !IsPlayerAccount(u)).ToList();
+        var staffUsers = users.Where(IsManagedStaffAccount).ToList();
         return new(true, 200, MapRoleToDto(role, staffUsers));
     }
 
@@ -642,11 +640,17 @@ public class AdminSecurityService : IAdminSecurityService
         return await _roleRepository.GetAllAsync();
     }
 
+    public async Task<List<string>> GetEffectivePermissionsForActorAsync(string? userId, string? role)
+    {
+        var perms = await _permissionCache.GetEffectivePermissionsAsync(userId, role);
+        return AdminSecurityHelper.AllPermissions.Where(perms.Contains).ToList();
+    }
+
     private async Task<User?> FindStaffUserByIdAsync(string accountId)
     {
         if (!ObjectId.TryParse(accountId, out _)) return null;
         var user = await _userRepository.GetByIdAsync(accountId);
-        if (user == null || IsPlayerAccount(user)) return null;
+        if (user == null || !IsManagedStaffAccount(user)) return null;
         return user;
     }
 
@@ -660,8 +664,12 @@ public class AdminSecurityService : IAdminSecurityService
             AdminSecurityHelper.NormalizeAccountStatus(u.AccountStatus) == "ACTIVE");
     }
 
-    private static bool IsPlayerAccount(User user) =>
-        string.Equals(AdminSecurityHelper.NormalizeRoleName(user.Role), "Player", StringComparison.OrdinalIgnoreCase);
+    private static bool IsManagedStaffAccount(User user)
+    {
+        var normalized = AdminSecurityHelper.NormalizeRoleName(user.Role);
+        return !string.Equals(normalized, "Player", StringComparison.OrdinalIgnoreCase) &&
+               !string.Equals(normalized, "Server", StringComparison.OrdinalIgnoreCase);
+    }
 
     private static bool IsHighCounselAdmin(string? role) =>
         string.Equals(AdminSecurityHelper.NormalizeRoleName(role), "Admin", StringComparison.OrdinalIgnoreCase);

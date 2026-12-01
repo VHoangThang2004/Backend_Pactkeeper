@@ -113,7 +113,7 @@ public class PlayerController : ControllerBase
 
     // GET /api/player/all - Admin and Moderator can list all registered players
     [HttpGet("all")]
-    [Authorize(Roles = "Admin,Moderator,Technical Support,Support")]
+    [RequirePermission("players.view", "matches.view", "support.chat", "dashboard.view", "payments.view")]
     public async Task<ActionResult<List<AdminPlayerProfileDto>>> GetAllPlayers()
     {
         var profiles = await _profileRepository.GetAllAsync();
@@ -181,7 +181,7 @@ public class PlayerController : ControllerBase
 
     // POST /api/player/adjust-currencies - Admin only
     [HttpPost("adjust-currencies")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("treasury.adjust")]
     public async Task<IActionResult> AdjustCurrencies([FromBody] AdjustCurrenciesDto dto)
     {
         if (string.IsNullOrWhiteSpace(dto.PlayerId))
@@ -254,7 +254,7 @@ public class PlayerController : ControllerBase
 
     // POST /api/player/ban - Admin & Moderator
     [HttpPost("ban")]
-    [Authorize(Roles = "Admin,Moderator")]
+    [RequirePermission("players.ban")]
     public async Task<IActionResult> BanPlayer([FromBody] BanPlayerDto dto)
     {
         if (string.IsNullOrWhiteSpace(dto.PlayerId))
@@ -307,7 +307,7 @@ public class PlayerController : ControllerBase
 
     // POST /api/player/unban - Admin & Moderator
     [HttpPost("unban")]
-    [Authorize(Roles = "Admin,Moderator")]
+    [RequirePermission("players.ban")]
     public async Task<IActionResult> UnbanPlayer([FromBody] UnbanPlayerDto dto)
     {
         if (string.IsNullOrWhiteSpace(dto.PlayerId))
@@ -354,7 +354,7 @@ public class PlayerController : ControllerBase
 
     // GET /api/player/details/{playerId} - Full profile, inventory, pity, story progress, loadout, and quest progress
     [HttpGet("details/{playerId}")]
-    [Authorize(Roles = "Admin,Moderator,Technical Support,Support")]
+    [RequirePermission("players.view", "matches.view", "support.chat", "dashboard.view", "payments.view")]
     public async Task<ActionResult<AdminPlayerDetailsDto>> GetPlayerDetails(string playerId)
     {
         var (user, profile, resolvedPlayerId) = await ResolveUserAndProfileAsync(playerId);
@@ -441,7 +441,7 @@ public class PlayerController : ControllerBase
 
     // GET /api/player/{playerId}/actions - Recent player activity logs for quest troubleshooting
     [HttpGet("{playerId}/actions")]
-    [Authorize(Roles = "Admin,Moderator,Technical Support,Support")]
+    [RequirePermission("players.view", "matches.view", "support.chat", "dashboard.view", "payments.view")]
     public async Task<ActionResult<List<PlayerActionLogDto>>> GetPlayerActions(
         string playerId,
         [FromQuery] int limit = 30,
@@ -468,7 +468,7 @@ public class PlayerController : ControllerBase
 
     // PUT /api/player/{playerId}/stats - Admin only
     [HttpPut("{playerId}/stats")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("treasury.adjust")]
     public async Task<IActionResult> UpdatePlayerStats(string playerId, [FromBody] UpdatePlayerStatsDto dto)
     {
         var (user, profile, resolvedPlayerId) = await EnsureProfileForMutationAsync(playerId);
@@ -503,7 +503,7 @@ public class PlayerController : ControllerBase
 
     // POST /api/player/{playerId}/units - Admin only
     [HttpPost("{playerId}/units")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("treasury.adjust")]
     public async Task<IActionResult> GrantUnit(string playerId, [FromBody] GrantPlayerUnitDto dto)
     {
         var (_, profile, _) = await EnsureProfileForMutationAsync(playerId);
@@ -548,7 +548,7 @@ public class PlayerController : ControllerBase
 
     // PATCH /api/player/{playerId}/units/{ownedUnitId} - Admin only
     [HttpPatch("{playerId}/units/{ownedUnitId}")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("treasury.adjust")]
     public async Task<IActionResult> UpdateOwnedUnit(string playerId, string ownedUnitId, [FromBody] UpdateOwnedUnitDto dto)
     {
         var (_, profile, _) = await EnsureProfileForMutationAsync(playerId);
@@ -569,7 +569,7 @@ public class PlayerController : ControllerBase
 
     // DELETE /api/player/{playerId}/units/{ownedUnitId} - Admin only
     [HttpDelete("{playerId}/units/{ownedUnitId}")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("treasury.adjust")]
     public async Task<IActionResult> RemoveOwnedUnit(string playerId, string ownedUnitId)
     {
         var (_, profile, resolvedPlayerId) = await EnsureProfileForMutationAsync(playerId);
@@ -594,7 +594,7 @@ public class PlayerController : ControllerBase
 
     // POST /api/player/{playerId}/weapons - Admin only
     [HttpPost("{playerId}/weapons")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("treasury.adjust")]
     public async Task<IActionResult> GrantWeapon(string playerId, [FromBody] GrantPlayerWeaponDto dto)
     {
         var (_, profile, _) = await EnsureProfileForMutationAsync(playerId);
@@ -618,7 +618,7 @@ public class PlayerController : ControllerBase
 
     // DELETE /api/player/{playerId}/weapons/{ownedWeaponId} - Admin only
     [HttpDelete("{playerId}/weapons/{ownedWeaponId}")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("treasury.adjust")]
     public async Task<IActionResult> RemoveOwnedWeapon(string playerId, string ownedWeaponId)
     {
         var (_, profile, _) = await EnsureProfileForMutationAsync(playerId);
@@ -639,7 +639,7 @@ public class PlayerController : ControllerBase
 
     // POST /api/player/{playerId}/trinkets - Admin only
     [HttpPost("{playerId}/trinkets")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("treasury.adjust")]
     public async Task<IActionResult> GrantTrinket(string playerId, [FromBody] GrantPlayerTrinketDto dto)
     {
         var (_, profile, _) = await EnsureProfileForMutationAsync(playerId);
@@ -663,7 +663,7 @@ public class PlayerController : ControllerBase
 
     // DELETE /api/player/{playerId}/trinkets/{ownedTrinketId} - Admin only
     [HttpDelete("{playerId}/trinkets/{ownedTrinketId}")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("treasury.adjust")]
     public async Task<IActionResult> RemoveOwnedTrinket(string playerId, string ownedTrinketId)
     {
         var (_, profile, _) = await EnsureProfileForMutationAsync(playerId);
@@ -684,7 +684,7 @@ public class PlayerController : ControllerBase
 
     // PUT /api/player/{playerId}/pity - Admin only
     [HttpPut("{playerId}/pity")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("treasury.adjust")]
     public async Task<IActionResult> UpdatePity(string playerId, [FromBody] UpdatePlayerPityDto dto)
     {
         if (string.IsNullOrWhiteSpace(dto.BannerId))
@@ -707,7 +707,7 @@ public class PlayerController : ControllerBase
 
     // PUT /api/player/{playerId}/story-progress - Admin only
     [HttpPut("{playerId}/story-progress")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("treasury.adjust")]
     public async Task<IActionResult> UpdateStoryProgress(
         string playerId,
         [FromBody] UpdatePlayerStoryProgressDto dto,

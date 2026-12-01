@@ -7,7 +7,7 @@ namespace GameInventoryApi.Controllers;
 
 [ApiController]
 [Route("api/admin/diagnostics")]
-[Authorize(Roles = "Admin,Technical Support,Support")]
+[RequirePermission("dashboard.view")]
 public class TechnicalDiagnosticsController : ControllerBase
 {
     private readonly ITechnicalDiagnosticsService _diagnosticsService;

@@ -65,4 +65,6 @@ public interface IAdminSecurityService
         string? status,
         string? username,
         int limit = 200);
+
+    Task<List<string>> GetEffectivePermissionsForActorAsync(string? userId, string? role);
 }

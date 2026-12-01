@@ -22,7 +22,7 @@ public class RewardRuleController : ControllerBase
 
     // GET /api/rewardrule/stats — per-rule progress/claim funnel stats for operations dashboard
     [HttpGet("stats")]
-    [Authorize(Roles = "Admin,Moderator")]
+    [RequirePermission("rewards.view", "rewards.manage")]
     public async Task<ActionResult<List<RewardRuleStatsDto>>> GetStats()
     {
         var rules = await _service.GetAllAsync();
@@ -65,7 +65,7 @@ public class RewardRuleController : ControllerBase
 
     // GET /api/rewardrule — all rules including inactive, admin only
     [HttpGet]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("rewards.view", "rewards.manage")]
     public async Task<ActionResult<List<RewardRuleDto>>> GetAll()
     {
         var rules = await _service.GetAllAsync();
@@ -74,7 +74,7 @@ public class RewardRuleController : ControllerBase
 
     // GET /api/rewardrule/{id} — admin only
     [HttpGet("{id}")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("rewards.view", "rewards.manage")]
     public async Task<ActionResult<RewardRuleDto>> GetById(string id)
     {
         var rule = await _service.GetByIdAsync(id);
@@ -84,7 +84,7 @@ public class RewardRuleController : ControllerBase
 
     // POST /api/rewardrule — admin only; rules start active
     [HttpPost]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("rewards.manage")]
     public async Task<ActionResult<RewardRuleDto>> Create([FromBody] CreateRewardRuleDto dto)
     {
         var rule = new RewardRule
@@ -104,7 +104,7 @@ public class RewardRuleController : ControllerBase
 
     // PUT /api/rewardrule/{id} — admin only; does not change IsActive
     [HttpPut("{id}")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("rewards.manage")]
     public async Task<IActionResult> Update(string id, [FromBody] UpdateRewardRuleDto dto)
     {
         var existing = await _service.GetByIdAsync(id);
@@ -126,7 +126,7 @@ public class RewardRuleController : ControllerBase
 
     // PATCH /api/rewardrule/{id}/activate — admin only
     [HttpPatch("{id}/activate")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("rewards.manage")]
     public async Task<IActionResult> Activate(string id)
     {
         var rule = await _service.GetByIdAsync(id);
@@ -137,7 +137,7 @@ public class RewardRuleController : ControllerBase
 
     // PATCH /api/rewardrule/{id}/deactivate — admin only
     [HttpPatch("{id}/deactivate")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("rewards.manage")]
     public async Task<IActionResult> Deactivate(string id)
     {
         var rule = await _service.GetByIdAsync(id);

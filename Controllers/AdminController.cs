@@ -32,7 +32,7 @@ public class AdminController : ControllerBase
     }
 
     [HttpGet("online-players")]
-    [Authorize(Roles = "Admin,Moderator,Technical Support,Support")]
+    [RequirePermission("dashboard.view", "players.view", "matches.view", "support.chat")]
     public IActionResult GetOnlinePlayers()
     {
         var onlinePlayers = _presenceTracker.GetAllOnlineStatuses();
@@ -44,7 +44,7 @@ public class AdminController : ControllerBase
     }
 
     [HttpGet("system-state")]
-    [Authorize(Roles = "Admin,Technical Support,Support")]
+    [RequirePermission("dashboard.view", "server.killswitch", "system.config")]
     public IActionResult GetSystemState()
     {
         return Ok(new
@@ -55,7 +55,7 @@ public class AdminController : ControllerBase
     }
     
     [HttpPost("force-stop-all")]
-    [Authorize(Roles = "Admin,Technical Support,Support")]
+    [RequirePermission("server.killswitch")]
     public async Task<IActionResult> ForceReset()
     {
         await _matchSessionService.EndAllMatchesAsync();
@@ -64,7 +64,7 @@ public class AdminController : ControllerBase
     }
 
     [HttpPost("update-login-status")]
-    [Authorize(Roles = "Admin,Technical Support,Support")]
+    [RequirePermission("server.killswitch")]
     public IActionResult UpdateLoginStatus([FromBody] bool blocked)
     {
         _serverState.LoginBlocked = blocked;
@@ -72,7 +72,7 @@ public class AdminController : ControllerBase
     }
 
     [HttpPost("update-queue-status")]
-    [Authorize(Roles = "Admin,Technical Support,Support")]
+    [RequirePermission("server.killswitch")]
     public IActionResult UpdateQueueStatus([FromBody] bool blocked)
     {
         _serverState.MatchmakingBlocked = blocked;
@@ -84,7 +84,7 @@ public class AdminController : ControllerBase
     /// Updates live game version, minimum supported version, download link, and patch notes.
     /// </summary>
     [HttpPut("game-version")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("balance.manage", "system.config")]
     public async Task<ActionResult<GameVersionDto>> UpdateGameVersion([FromBody] UpdateGameVersionDto dto)
     {
         if (string.IsNullOrWhiteSpace(dto.LatestVersion) || string.IsNullOrWhiteSpace(dto.MinSupportedVersion))

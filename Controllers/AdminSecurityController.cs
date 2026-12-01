@@ -10,7 +10,7 @@ namespace GameInventoryApi.Controllers;
 
 [ApiController]
 [Route("api/admin")]
-[Authorize(Roles = "Admin,Server")]
+[Authorize(Roles = "Admin")]
 public class AdminSecurityController : ControllerBase
 {
     private readonly IAdminSecurityService _securityService;
@@ -114,6 +114,21 @@ public class AdminSecurityController : ControllerBase
         var (actorUsername, actorRole) = GetActorIdentity();
         var result = await _securityService.RecordAuditLogAsync(dto, actorUsername, actorRole);
         return ToActionResult(result);
+    }
+
+    [HttpGet("security/me/permissions")]
+    [Authorize(Roles = "Admin,Moderator,Technical Support,Support")]
+    public async Task<IActionResult> GetMyPermissions()
+    {
+        var actorId = GetActorId();
+        var (actorUsername, actorRole) = GetActorIdentity();
+        var permissions = await _securityService.GetEffectivePermissionsForActorAsync(actorId, actorRole);
+        return Ok(new
+        {
+            username = actorUsername,
+            role = actorRole,
+            permissions
+        });
     }
 
     [HttpGet("login-history")]

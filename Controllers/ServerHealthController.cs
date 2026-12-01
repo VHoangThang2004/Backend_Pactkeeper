@@ -11,7 +11,7 @@ namespace GameInventoryApi.Controllers;
 // MongoDB ping health, and CPU/RAM of the backend process and of every running match server process.
 [ApiController]
 [Route("api/admin/server-health")]
-[Authorize(Roles = "Admin,Technical Support,Support")]
+[RequirePermission("dashboard.view")]
 public class ServerHealthController : ControllerBase
 {
     private const int SampleMs = 500;

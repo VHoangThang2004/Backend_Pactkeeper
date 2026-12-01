@@ -20,6 +20,7 @@ public static class AdminSecurityHelper
     [
         "dashboard.view",
         "server.killswitch",
+        "system.config",
         "players.view",
         "players.ban",
         "treasury.adjust",
@@ -162,6 +163,28 @@ public static class AdminSecurityHelper
         return result;
     }
 
+    public static bool IsAdminExclusivePermission(string? permission) =>
+        !string.IsNullOrWhiteSpace(permission) &&
+        AdminCriticalPermissions.Any(p => string.Equals(p, permission.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    public static List<string> EnforceRolePermissionBoundaries(string? roleName, IEnumerable<string>? permissions)
+    {
+        var sanitized = SanitizePermissions(permissions);
+        var isAdmin = string.Equals(NormalizeRoleName(roleName), "Admin", StringComparison.OrdinalIgnoreCase);
+
+        if (isAdmin)
+        {
+            var mergedAdmin = new HashSet<string>(sanitized, StringComparer.OrdinalIgnoreCase);
+            foreach (var required in AdminCriticalPermissions)
+            {
+                mergedAdmin.Add(required);
+            }
+            return AllPermissions.Where(mergedAdmin.Contains).ToList();
+        }
+
+        return sanitized.Where(p => !IsAdminExclusivePermission(p)).ToList();
+    }
+
     public static List<string> GetDefaultPermissionsForRole(string? role)
     {
         var normalized = NormalizeRoleName(role);
@@ -174,11 +197,12 @@ public static class AdminSecurityHelper
         var defaultRole = GetDefaultRoleDefinitions()
             .FirstOrDefault(r => string.Equals(r.Name, normalized, StringComparison.OrdinalIgnoreCase));
 
-        return defaultRole != null ? [.. defaultRole.Permissions] : [];
+        return defaultRole != null ? EnforceRolePermissionBoundaries(normalized, defaultRole.Permissions) : [];
     }
 
     /// <summary>
     /// Resolves effective portal permissions from the stored role definition merged with per-account overrides.
+    /// Security & Governance permissions are strictly exclusive to Admin; all other permissions are configurable for Admin, Moderator, and Technical Support.
     /// </summary>
     public static List<string> ResolveEffectivePermissions(User user, IReadOnlyList<AdminRoleDefinition> roles)
     {
@@ -188,8 +212,7 @@ public static class AdminSecurityHelper
             return [];
         }
 
-        if (string.Equals(normalizedRole, "Admin", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(normalizedRole, "Server", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(normalizedRole, "Server", StringComparison.OrdinalIgnoreCase))
         {
             return [.. AllPermissions];
         }
@@ -207,7 +230,7 @@ public static class AdminSecurityHelper
             merged.Add(custom);
         }
 
-        return AllPermissions.Where(merged.Contains).ToList();
+        return EnforceRolePermissionBoundaries(normalizedRole, merged);
     }
 
     public static string HashPassword(string password)

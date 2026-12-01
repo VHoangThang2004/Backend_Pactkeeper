@@ -22,6 +22,7 @@ public class PaymentController(
     INotificationService notificationService,
     IActionService actionService,
     ITechnicalDiagnosticsService diagnosticsService,
+    IRolePermissionCache permissionCache,
     IHubContext<SupportHub> hubContext) : ControllerBase
 {
     private readonly PayOSClient? _payOSClient = InitClient(configuration);
@@ -98,11 +99,15 @@ public class PaymentController(
         return Ok(new CreateOrderResponseDto(orderCode, checkoutUrl, "PENDING"));
     }
 
-    // GET /api/payment/history — player's own transaction history (or all transactions if Admin)
+    // GET /api/payment/history — player's own transaction history (or all transactions if staff has payments.view)
     [HttpGet("history")]
     public async Task<ActionResult<List<TransactionHistoryDto>>> GetHistory()
     {
-        var isAdmin = User.IsInRole("Admin");
+        var userId = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+            ?? User.FindFirst("sub")?.Value;
+        var roleClaim = User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
+        var perms = await permissionCache.GetEffectivePermissionsAsync(userId, roleClaim);
+        var isAdmin = perms.Contains("payments.view");
         List<PurchaseOrder> orders;
 
         if (isAdmin)
@@ -178,9 +183,9 @@ public class PaymentController(
         return Ok(result);
     }
 
-    // GET /api/payment/admin/orders — all transactions for Admin
+    // GET /api/payment/admin/orders — all transactions for staff with payments.view
     [HttpGet("admin/orders")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("payments.view")]
     public async Task<ActionResult<List<TransactionHistoryDto>>> GetAdminOrders()
     {
         var orders = await orderService.GetAllOrdersAsync();
@@ -208,7 +213,7 @@ public class PaymentController(
     // GET /api/payment/technical/issues — non-financial PayOS diagnostic order queue for Technical Support & Admin
     // Intentionally omits VND Amount to keep business revenue separate from technical troubleshooting.
     [HttpGet("technical/issues")]
-    [Authorize(Roles = "Admin,Technical Support,Support")]
+    [RequirePermission("payments.troubleshoot", "payments.view")]
     public async Task<ActionResult<List<TechnicalPaymentOrderDto>>> GetTechnicalPaymentIssues(
         [FromQuery] string? status = null,
         [FromQuery] string? search = null,
@@ -285,7 +290,13 @@ public class PaymentController(
         if (order == null) return NotFound(new { message = "Order not found." });
 
         var playerId = User.FindFirst("PlayerId")?.Value;
-        var isPrivilegedStaff = User.IsInRole("Admin") || User.IsInRole("Technical Support") || User.IsInRole("Support");
+        var userId = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+            ?? User.FindFirst("sub")?.Value;
+        var roleClaim = User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
+        var perms = await permissionCache.GetEffectivePermissionsAsync(userId, roleClaim);
+        var isPrivilegedStaff = perms.Contains("payments.view")
+            || perms.Contains("payments.manage")
+            || perms.Contains("payments.troubleshoot");
 
         if (!isPrivilegedStaff && order.PlayerId != playerId)
         {

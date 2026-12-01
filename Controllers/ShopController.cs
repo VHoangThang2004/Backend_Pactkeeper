@@ -68,7 +68,7 @@ public class ShopController : ControllerBase
 
     // GET /api/shop/admin — all shops (including inactive/expired)
     [HttpGet("admin")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("shops.manage")]
     public async Task<ActionResult<List<ShopDto>>> GetAllAdmin()
     {
         var shops = await _shopService.GetAllAsync();
@@ -78,7 +78,7 @@ public class ShopController : ControllerBase
 
     // GET /api/shop/admin/{id} — shop by ID
     [HttpGet("admin/{id}")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("shops.manage")]
     public async Task<ActionResult<ShopDto>> GetByIdAdmin(string id)
     {
         var shop = await _shopService.GetByIdAsync(id);
@@ -88,7 +88,7 @@ public class ShopController : ControllerBase
 
     // POST /api/shop — create shop (starts inactive by default)
     [HttpPost]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("shops.manage")]
     public async Task<ActionResult<ShopDto>> Create([FromBody] CreateShopDto dto)
     {
         var shop = new Shop
@@ -112,7 +112,7 @@ public class ShopController : ControllerBase
 
     // PUT /api/shop/{id} — update shop configuration
     [HttpPut("{id}")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("shops.manage")]
     public async Task<IActionResult> Update(string id, [FromBody] UpdateShopDto dto)
     {
         var existing = await _shopService.GetByIdAsync(id);
@@ -134,7 +134,7 @@ public class ShopController : ControllerBase
 
     // PATCH /api/shop/{id}/activate — activate shop
     [HttpPatch("{id}/activate")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("shops.manage")]
     public async Task<IActionResult> Activate(string id)
     {
         var shop = await _shopService.GetByIdAsync(id);
@@ -145,7 +145,7 @@ public class ShopController : ControllerBase
 
     // PATCH /api/shop/{id}/deactivate — deactivate shop
     [HttpPatch("{id}/deactivate")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("shops.manage")]
     public async Task<IActionResult> Deactivate(string id)
     {
         var shop = await _shopService.GetByIdAsync(id);
@@ -156,7 +156,7 @@ public class ShopController : ControllerBase
 
     // DELETE /api/shop/{id} — delete shop
     [HttpDelete("{id}")]
-    [Authorize(Roles = "Admin")]
+    [RequirePermission("shops.manage")]
     public async Task<IActionResult> Delete(string id)
     {
         var shop = await _shopService.GetByIdAsync(id);

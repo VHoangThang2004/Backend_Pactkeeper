@@ -280,7 +280,7 @@ public class MatchController : ControllerBase
     }
 
     [HttpGet("log-files")]
-    [Authorize(Roles = "Admin,Server,Technical Support,Support,Moderator")]
+    [RequirePermission(true, "matches.logs")]
     public async Task<ActionResult<List<MatchLogFileInfo>>> GetAvailableLogFiles([FromQuery] int? limit = null)
     {
         var localPath = _serverConfig.LocalPath;
@@ -531,7 +531,7 @@ public class MatchController : ControllerBase
     }
 
     [HttpGet("{matchId}/logs")]
-    [Authorize(Roles = "Admin,Server,Technical Support,Support,Moderator")]
+    [RequirePermission(true, "matches.logs")]
     public async Task<ActionResult<MatchLogResponseDto>> GetMatchLogs(string matchId)
     {
         if (string.IsNullOrWhiteSpace(matchId))
@@ -606,7 +606,7 @@ public class MatchController : ControllerBase
     }
 
     [HttpPost("{matchId}/force-stop")]
-    [Authorize(Roles = "Admin,Server,Technical Support,Support")]
+    [RequirePermission(true, "server.killswitch")]
     public async Task<IActionResult> ForceStopMatch(string matchId, [FromBody] ForceStopMatchRequestDto? dto = null)
     {
         if (string.IsNullOrWhiteSpace(matchId))

@@ -47,6 +47,9 @@ builder.Services.AddSingleton<IGridFSBucket>(sp =>
 builder.Services.AddSingleton<ServerState>();
 builder.Services.AddSingleton<ApiTelemetryTracker>();
 builder.Services.AddSingleton<ITechnicalDiagnosticsService, TechnicalDiagnosticsService>();
+builder.Services.AddSingleton<IRolePermissionCache, RolePermissionCache>();
+builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationPolicyProvider, PermissionPolicyProvider>();
+builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationHandler, PermissionAuthorizationHandler>();
 
 builder.Services.AddScoped<IMongoRepository<PlayerProfile>>(sp =>
     new MongoRepository<PlayerProfile>(sp.GetRequiredService<IMongoDatabase>(), "PlayerProfiles"));
@@ -181,6 +184,7 @@ builder.Services.Configure<GoogleSettings>(builder.Configuration.GetSection("Goo
 builder.Services.AddScoped<IGoogleAuthService, GoogleAuthService>();
 builder.Services.AddScoped<IBalanceAnalyticsService, BalanceAnalyticsService>();
 builder.Services.AddScoped<IGameVersionService, GameVersionService>();
+builder.Services.AddScoped<ISystemConfigService, SystemConfigService>();
 
 var jwtSettings = builder.Configuration.GetSection("JwtSettings").Get<JwtSettings>()!;
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)

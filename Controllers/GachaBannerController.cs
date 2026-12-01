@@ -26,7 +26,7 @@ public class GachaBannerController : ControllerBase
 
     // GET /api/gachabanner — all banners including inactive, admin only
     [HttpGet]
-    [Authorize(Roles = "Admin,Moderator")]
+    [RequirePermission("gacha.manage", "players.view")]
     public async Task<ActionResult<List<GachaBannerDto>>> GetAll()
     {
         var banners = await _service.GetAllAsync();
@@ -60,7 +60,7 @@ public class GachaBannerController : ControllerBase
 
     // GET /api/gachabanner/{id}/stats — admin & moderator telemetry from GachaResults
     [HttpGet("{id}/stats")]
-    [Authorize(Roles = "Admin,Moderator")]
+    [RequirePermission("gacha.manage", "players.view")]
     public async Task<ActionResult<GachaBannerStatsDto>> GetStats(string id)
     {
         var stats = await _service.GetBannerStatsAsync(id);
@@ -70,7 +70,7 @@ public class GachaBannerController : ControllerBase
 
     // GET /api/gachabanner/{id} — admin only
     [HttpGet("{id}")]
-    [Authorize(Roles = "Admin,Moderator")]
+    [RequirePermission("gacha.manage", "players.view")]
     public async Task<ActionResult<GachaBannerDto>> GetById(string id)
     {
         var banner = await _service.GetByIdAsync(id);
@@ -80,7 +80,7 @@ public class GachaBannerController : ControllerBase
 
     // POST /api/gachabanner — admin only; banners start inactive
     [HttpPost]
-    [Authorize(Roles = "Admin,Moderator")]
+    [RequirePermission("gacha.manage")]
     public async Task<ActionResult<GachaBannerDto>> Create([FromBody] CreateGachaBannerDto dto)
     {
         var validationError = await _service.ValidateBannerAsync(
@@ -115,7 +115,7 @@ public class GachaBannerController : ControllerBase
 
     // PUT /api/gachabanner/{id} — admin only; does not change IsActive
     [HttpPut("{id}")]
-    [Authorize(Roles = "Admin,Moderator")]
+    [RequirePermission("gacha.manage")]
     public async Task<IActionResult> Update(string id, [FromBody] UpdateGachaBannerDto dto)
     {
         var existing = await _service.GetByIdAsync(id);
@@ -155,7 +155,7 @@ public class GachaBannerController : ControllerBase
 
     // PATCH /api/gachabanner/{id}/activate — admin only
     [HttpPatch("{id}/activate")]
-    [Authorize(Roles = "Admin,Moderator")]
+    [RequirePermission("gacha.manage")]
     public async Task<IActionResult> Activate(string id)
     {
         var banner = await _service.GetByIdAsync(id);
@@ -177,7 +177,7 @@ public class GachaBannerController : ControllerBase
 
     // PATCH /api/gachabanner/{id}/deactivate — admin only
     [HttpPatch("{id}/deactivate")]
-    [Authorize(Roles = "Admin,Moderator")]
+    [RequirePermission("gacha.manage")]
     public async Task<IActionResult> Deactivate(string id)
     {
         var banner = await _service.GetByIdAsync(id);
@@ -188,7 +188,7 @@ public class GachaBannerController : ControllerBase
 
     // DELETE /api/gachabanner/{id} — only deletes unused banners with no GachaResults history
     [HttpDelete("{id}")]
-    [Authorize(Roles = "Admin,Moderator")]
+    [RequirePermission("gacha.manage")]
     public async Task<IActionResult> Delete(string id)
     {
         var banner = await _service.GetByIdAsync(id);

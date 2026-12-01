@@ -72,7 +72,7 @@ public class GameNotificationController(IGameNotificationService gameNotificatio
 
     // POST /api/game-notification (Admin broadcast or target send)
     [HttpPost]
-    [Authorize(Roles = "Admin,Moderator")]
+    [RequirePermission("players.ban", "players.view", "treasury.adjust")]
     public async Task<ActionResult<GameNotificationDto>> CreateNotification([FromBody] CreateGameNotificationRequestDto dto)
     {
         var notif = await _gameNotificationService.CreateGameNotificationAsync(

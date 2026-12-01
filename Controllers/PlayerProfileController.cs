@@ -12,8 +12,13 @@ namespace GameInventoryApi.Controllers;
 public class PlayerProfileController : ControllerBase
 {
     private readonly IPlayerProfileService _service;
+    private readonly IGameEventService _eventService;
 
-    public PlayerProfileController(IPlayerProfileService service) => _service = service;
+    public PlayerProfileController(IPlayerProfileService service, IGameEventService eventService)
+    {
+        _service = service;
+        _eventService = eventService;
+    }
 
     [HttpGet]
     public async Task<ActionResult<PlayerProfile>> GetMyProfile()
@@ -28,6 +33,9 @@ public class PlayerProfileController : ControllerBase
             await _service.CreateInitialProfileAsync(playerId, User.Identity?.Name ?? "Player");
             profile = await _service.GetByFilterAsync(p => p.PlayerId == playerId);
         }
+
+        try { await _eventService.RecordDailyLoginAsync(playerId); }
+        catch { /* non-blocking daily login tracking */ }
 
         return Ok(profile);
     }

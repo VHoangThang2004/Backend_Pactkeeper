@@ -185,6 +185,11 @@ builder.Services.AddScoped<IGoogleAuthService, GoogleAuthService>();
 builder.Services.AddScoped<IBalanceAnalyticsService, BalanceAnalyticsService>();
 builder.Services.AddScoped<IGameVersionService, GameVersionService>();
 builder.Services.AddScoped<ISystemConfigService, SystemConfigService>();
+builder.Services.AddScoped<IMongoRepository<GameEventConfig>>(sp =>
+    new MongoRepository<GameEventConfig>(sp.GetRequiredService<IMongoDatabase>(), "GameEventConfigs"));
+builder.Services.AddScoped<IMongoRepository<PlayerEventProgress>>(sp =>
+    new MongoRepository<PlayerEventProgress>(sp.GetRequiredService<IMongoDatabase>(), "PlayerEventProgress"));
+builder.Services.AddScoped<IGameEventService, GameEventService>();
 
 var jwtSettings = builder.Configuration.GetSection("JwtSettings").Get<JwtSettings>()!;
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)

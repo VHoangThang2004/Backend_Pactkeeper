@@ -19,6 +19,7 @@ public class PaymentController(
     ITopUpPackService topUpPackService,
     IPurchaseOrderService orderService,
     IPlayerProfileService profileService,
+    IGameEventService eventService,
     INotificationService notificationService,
     IActionService actionService,
     ITechnicalDiagnosticsService diagnosticsService,
@@ -470,8 +471,12 @@ public class PaymentController(
         var confirmed = await orderService.ConfirmOrderAsync(orderCode);
         if (!confirmed) return false;
 
+        int bonusGems = 0;
         if (order.GemsAmount > 0)
-            await profileService.AddGemsAsync(order.PlayerId, order.GemsAmount);
+        {
+            bonusGems = await eventService.TryConsumeX2FirstTopUpBonusAsync(order.PlayerId, order.GemsAmount);
+            await profileService.AddGemsAsync(order.PlayerId, order.GemsAmount + bonusGems);
+        }
 
         await profileService.GrantItemsAsync(
             order.PlayerId,
@@ -479,19 +484,24 @@ public class PaymentController(
             order.WeaponDefinitionIds,
             order.TrinketDefinitionIds);
 
-        Console.WriteLine($"[Payment-Confirmed] Order {orderCode} confirmed → {order.PlayerId}: +{order.GemsAmount} gems, {order.UnitDefinitionIds.Count} units, {order.WeaponDefinitionIds.Count} weapons, {order.TrinketDefinitionIds.Count} trinkets");
+        int totalGemsGranted = order.GemsAmount + bonusGems;
+        Console.WriteLine($"[Payment-Confirmed] Order {orderCode} confirmed → {order.PlayerId}: +{totalGemsGranted} gems (base={order.GemsAmount}, x2Bonus={bonusGems}), {order.UnitDefinitionIds.Count} units, {order.WeaponDefinitionIds.Count} weapons, {order.TrinketDefinitionIds.Count} trinkets");
 
         await actionService.LogActionAsync(order.PlayerId, "Purchase", order.Id, new Dictionary<string, object>
         {
             ["packId"] = order.TopUpPackId,
-            ["gemsAmount"] = order.GemsAmount,
+            ["gemsAmount"] = totalGemsGranted,
         });
+
+        string bonusNote = bonusGems > 0
+            ? $" {order.GemsAmount} + {bonusGems} (X2 First Top-Up Bonus) = {totalGemsGranted} Gems added to your treasury."
+            : $" {order.GemsAmount} Gems added to your treasury.";
 
         await notificationService.CreateNotificationAsync(
             order.PlayerId,
             "success",
             "Tribute Accepted",
-            $"Your offering of {order.Amount:N0} VND has been received. {order.GemsAmount} Gems added to your treasury."
+            $"Your offering of {order.Amount:N0} VND has been received.{bonusNote}"
         );
 
         await hubContext.Clients.Group(order.PlayerId).SendAsync("ReceiveProfileUpdate");

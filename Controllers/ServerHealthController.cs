@@ -2,11 +2,13 @@ using System.Diagnostics;
 using GameInventoryApi.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using MongoDB.Bson;
+using MongoDB.Driver;
 
 namespace GameInventoryApi.Controllers;
 
-// Live VPS health for the admin dashboard: host CPU/RAM/uptime from /proc (Linux only)
-// and CPU/RAM of the backend process and of every running match server process.
+// Live VPS health for the admin dashboard: host CPU/RAM/uptime from /proc (Linux only),
+// MongoDB ping health, and CPU/RAM of the backend process and of every running match server process.
 [ApiController]
 [Route("api/admin/server-health")]
 [Authorize(Roles = "Admin,Technical Support,Support")]
@@ -14,18 +16,48 @@ public class ServerHealthController : ControllerBase
 {
     private const int SampleMs = 500;
     private readonly IMatchSessionService _matchSessionService;
+    private readonly IMongoDatabase _database;
 
-    public ServerHealthController(IMatchSessionService matchSessionService)
+    public ServerHealthController(
+        IMatchSessionService matchSessionService,
+        IMongoDatabase database)
     {
         _matchSessionService = matchSessionService;
+        _database = database;
     }
 
     [HttpGet]
-    public async Task<IActionResult> Get()
+    public async Task<IActionResult> Get(CancellationToken cancellationToken)
     {
-        var live = (await _matchSessionService.GetAllAsync())
-            .Where(m => m.Status is "pending" or "active" or "finishing" or "stopping") // stopping = process may still be alive
-            .ToList();
+        var dbConnected = false;
+        double? dbPingMs = null;
+        string? dbError = null;
+        var dbName = _database.DatabaseNamespace.DatabaseName;
+
+        var dbSw = Stopwatch.StartNew();
+        try
+        {
+            using var pingCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            pingCts.CancelAfter(TimeSpan.FromSeconds(3));
+            await _database.RunCommandAsync<BsonDocument>(
+                new BsonDocument("ping", 1),
+                cancellationToken: pingCts.Token);
+            dbSw.Stop();
+            dbConnected = true;
+            dbPingMs = Math.Round(dbSw.Elapsed.TotalMilliseconds, 1);
+        }
+        catch (Exception ex)
+        {
+            dbSw.Stop();
+            dbConnected = false;
+            dbError = ex.Message;
+        }
+
+        var live = dbConnected
+            ? (await _matchSessionService.GetAllAsync())
+                .Where(m => m.Status is "pending" or "active" or "finishing" or "stopping") // stopping = process may still be alive
+                .ToList()
+            : [];
 
         // First sample
         var sw = Stopwatch.StartNew();
@@ -49,7 +81,7 @@ public class ServerHealthController : ControllerBase
             procs.Add((m.MatchId, m.ServerPort, m.Mode, p, t));
         }
 
-        await Task.Delay(SampleMs);
+        await Task.Delay(SampleMs, cancellationToken);
 
         // Second sample
         var cpu2 = ReadCpuTicks();
@@ -105,6 +137,13 @@ public class ServerHealthController : ControllerBase
             {
                 cpuPercent = PctOf(selfCpu1, self.TotalProcessorTime),
                 ramMb = Math.Round(self.WorkingSet64 / 1048576.0, 1)
+            },
+            database = new
+            {
+                connected = dbConnected,
+                databaseName = dbName,
+                pingMs = dbPingMs,
+                error = dbError
             },
             matchServers = matches
         });

@@ -25,6 +25,11 @@ public static class AdminSecurityHelper
         "treasury.adjust",
         "matches.view",
         "matches.logs",
+        "balance.view",
+        "balance.manage",
+        "rewards.view",
+        "rewards.manage",
+        "shops.manage",
         "gacha.manage",
         "content.manage",
         "payments.view",
@@ -56,6 +61,8 @@ public static class AdminSecurityHelper
         "PLAYER",
         "TREASURY",
         "GACHA",
+        "REWARD",
+        "SHOP",
         "CONTENT",
         "PAYMENT",
         "SECURITY"
@@ -74,7 +81,7 @@ public static class AdminSecurityHelper
         new AdminRoleDefinition
         {
             Name = "Admin",
-            Description = "High Counsel sovereign authority across treasury, accounts, security governance, and emergency controls.",
+            Description = "High Counsel sovereign authority across treasury, accounts, security governance, game content, and emergency controls.",
             Permissions = [.. AllPermissions],
             IsSystemDefault = true,
             UpdatedAt = DateTime.UtcNow
@@ -82,15 +89,14 @@ public static class AdminSecurityHelper
         new AdminRoleDefinition
         {
             Name = "Moderator",
-            Description = "Realm Game Master supervising PvP matches, Gacha banners, SRPG definitions, and player disciplinary actions.",
+            Description = "Player Moderation specialist managing player directory, profile inspection, match behavior review, and disciplinary sanctions (no server/content config by default; Admin may assign extra permissions).",
             Permissions =
             [
                 "players.view",
                 "players.ban",
                 "matches.view",
-                "matches.logs",
-                "gacha.manage",
-                "content.manage"
+                "balance.view",
+                "rewards.view"
             ],
             IsSystemDefault = true,
             UpdatedAt = DateTime.UtcNow
@@ -98,7 +104,7 @@ public static class AdminSecurityHelper
         new AdminRoleDefinition
         {
             Name = "Technical Support",
-            Description = "Infrastructure & live support specialist monitoring dedicated nodes, VPS combat logs, emergency overrides, and live player chat.",
+            Description = "Technical Operations specialist monitoring infrastructure status, dedicated match diagnostics, emergency overrides, and live player support.",
             Permissions =
             [
                 "dashboard.view",

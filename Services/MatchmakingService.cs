@@ -27,13 +27,21 @@ public class MatchmakingService : BackgroundService
     // Ports are taken from the matchmaking loop and from request threads (story/friendly) at the same time
     private readonly object _portLock = new();
 
-    private int GetNextAvailablePort()
+    private async Task<int> GetNextAvailablePortAsync()
     {
+        // Read from the DB on every allocation (not cached): an admin lock/unlock may land on another backend sharing the DB
+        HashSet<int> unlocked;
+        using (var scope = _scopeFactory.CreateScope())
+        {
+            var configService = scope.ServiceProvider.GetRequiredService<ISystemConfigService>();
+            unlocked = configService.GetUnlockedGamePorts(await configService.GetConfigAsync()).ToHashSet();
+        }
+
         lock (_portLock)
         {
-            foreach (var port in _serverConfig.GamePorts)
+            foreach (var port in _serverConfig.GetAllGamePorts())
             {
-                if (_activePorts.Contains(port)) continue;
+                if (!unlocked.Contains(port) || _activePorts.Contains(port)) continue;
                 // Our bookkeeping can be wrong (orphan server from before a backend restart, failed kill):
                 // ask the OS too (both TCP for WebSockets/UnityTransport and UDP), or the new server fails to bind and the match is dead on arrival.
                 if (!IsPortFree(port))
@@ -284,7 +292,7 @@ public class MatchmakingService : BackgroundService
         // Host + PID make it obvious in logs which backend instance did what (several may share one DB)
         Console.WriteLine($"[Matchmaking] Background service started on host={Environment.MachineName} " +
                           $"pid={Environment.ProcessId} exe='{_serverConfig.UnityServerExePath}' " +
-                          $"ports=[{string.Join(",", _serverConfig.GamePorts)}] matchLimit={MaxMatchAge.TotalMinutes}min");
+                          $"ports=[{string.Join(",", _serverConfig.GetAllGamePorts())}] defaultUnlocked=[{string.Join(",", _serverConfig.GamePorts)}] matchLimit={MaxMatchAge.TotalMinutes}min");
         while (!stoppingToken.IsCancellationRequested)
         {
             // An exception escaping here would stop matchmaking for good
@@ -343,7 +351,7 @@ public class MatchmakingService : BackgroundService
             return;
         }
 
-        int port = GetNextAvailablePort();
+        int port = await GetNextAvailablePortAsync();
         if (port == -1)
         {
             Console.WriteLine("[Matchmaking] No available ports for PvP match.");
@@ -415,7 +423,7 @@ public class MatchmakingService : BackgroundService
                     continue;
                 }
 
-                int port = GetNextAvailablePort();
+                int port = await GetNextAvailablePortAsync();
                 if (port == -1)
                 {
                     Console.WriteLine("[Matchmaking] No available ports for Ranked match.");
@@ -459,7 +467,7 @@ public class MatchmakingService : BackgroundService
         int sceneId,
         string? sceneMapId = null)
     {
-        int port = GetNextAvailablePort();
+        int port = await GetNextAvailablePortAsync();
         if (port == -1)
         {
             Console.WriteLine("[Matchmaking] No available ports for story match.");
@@ -522,7 +530,7 @@ public class MatchmakingService : BackgroundService
         string player1Id,
         string player2Id)
     {
-        int port = GetNextAvailablePort();
+        int port = await GetNextAvailablePortAsync();
         if (port == -1)
         {
             Console.WriteLine("[Matchmaking] No available ports for friendly match.");

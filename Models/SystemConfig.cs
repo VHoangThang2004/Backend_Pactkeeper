@@ -3,6 +3,7 @@ using MongoDB.Bson.Serialization.Attributes;
 
 namespace GameInventoryApi.Models;
 
+[BsonIgnoreExtraElements] // shared DB: backends on older code must still read docs with newer fields
 public class SystemConfig
 {
     [BsonId]
@@ -20,6 +21,9 @@ public class SystemConfig
     public bool EnableFriendlyMatches { get; set; } = true;
     public bool EnableGachaSummons { get; set; } = true;
     public bool EnableTopUpStore { get; set; } = true;
+    // Admin overrides, port ("9000") → locked. Ports without an entry fall back to ServerConfig.GamePorts (listed = unlocked).
+    // Per-port entries, not a full list: local dev backends share this DB with other port ranges and must not overwrite the VPS's.
+    public Dictionary<string, bool>? GamePortLocks { get; set; }
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
     public string UpdatedBy { get; set; } = "System";
 }

@@ -32,4 +32,6 @@ public interface ISystemConfigService
 {
     Task<SystemConfig> GetConfigAsync();
     Task<SystemConfig> UpdateConfigAsync(UpdateSystemConfigRequestDto dto, string actorUsername, string actorRole);
+    IReadOnlyCollection<int> GetUnlockedGamePorts(SystemConfig config);
+    Task<SystemConfig> SetGamePortLockedAsync(int port, bool locked, string? rationale, string actorUsername, string actorRole);
 }

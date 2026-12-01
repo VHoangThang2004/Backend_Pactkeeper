@@ -1,5 +1,6 @@
 using GameInventoryApi.Models;
 using GameInventoryApi.Repositories;
+using Microsoft.Extensions.Options;
 using MongoDB.Driver;
 
 namespace GameInventoryApi.Services;
@@ -10,15 +11,61 @@ public class SystemConfigService : ISystemConfigService
     private readonly IMongoCollection<SystemConfig> _collection;
     private readonly IMongoRepository<AdminAuditLog> _auditRepository;
     private readonly ServerState _serverState;
+    private readonly ServerConfig _serverConfig;
 
     public SystemConfigService(
         IMongoDatabase database,
         IMongoRepository<AdminAuditLog> auditRepository,
-        ServerState serverState)
+        ServerState serverState,
+        IOptions<ServerConfig> serverConfig)
     {
         _collection = database.GetCollection<SystemConfig>("SystemConfigs");
         _auditRepository = auditRepository;
         _serverState = serverState;
+        _serverConfig = serverConfig.Value;
+    }
+
+    public IReadOnlyCollection<int> GetUnlockedGamePorts(SystemConfig config) =>
+        _serverConfig.GetAllGamePorts().Where(port => !IsGamePortLocked(config, port)).ToList();
+
+    private bool IsGamePortLocked(SystemConfig config, int port) =>
+        config.GamePortLocks != null && config.GamePortLocks.TryGetValue(port.ToString(), out var locked)
+            ? locked
+            : !_serverConfig.GamePorts.Contains(port);
+
+    public async Task<SystemConfig> SetGamePortLockedAsync(
+        int port, bool locked, string? rationale, string actorUsername, string actorRole)
+    {
+        var current = await GetConfigAsync();
+        var wasLocked = IsGamePortLocked(current, port);
+
+        // $set on one sub-field: atomic, so two admins toggling different ports can't undo each other
+        var updated = await _collection.FindOneAndUpdateAsync(
+            c => c.Id == current.Id,
+            Builders<SystemConfig>.Update
+                .Set($"{nameof(SystemConfig.GamePortLocks)}.{port}", locked)
+                .Set(c => c.UpdatedAt, DateTime.UtcNow)
+                .Set(c => c.UpdatedBy, actorUsername),
+            new FindOneAndUpdateOptions<SystemConfig> { ReturnDocument = ReturnDocument.After });
+
+        await AdminSecurityHelper.TryRecordAuditAsync(_auditRepository, new AdminAuditLog
+        {
+            Timestamp = DateTime.UtcNow,
+            ActorUsername = actorUsername,
+            ActorRole = actorRole,
+            Action = locked ? "GAME_PORT_LOCKED" : "GAME_PORT_UNLOCKED",
+            Category = "SERVER",
+            Severity = "HIGH",
+            TargetType = "GamePort",
+            TargetId = port.ToString(),
+            TargetLabel = $"Game server port {port}",
+            Rationale = rationale?.Trim(),
+            BeforeStateJson = AdminSecurityHelper.SerializeObjectState(new { Port = port, Locked = wasLocked }),
+            AfterStateJson = AdminSecurityHelper.SerializeObjectState(new { Port = port, Locked = locked }),
+            Status = "SUCCESS"
+        });
+
+        return updated;
     }
 
     public async Task<SystemConfig> GetConfigAsync()

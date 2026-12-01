@@ -7,6 +7,7 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace GameInventoryApi.Controllers;
 
@@ -321,6 +322,8 @@ public class MatchController : ControllerBase
                 return lower == "ai" || lower == "bot" || lower.StartsWith("ai_") || lower.StartsWith("bot_") || lower.StartsWith("story_");
             }
 
+            var inferredByFile = new Dictionary<string, (string? Mode, int? Port, string? Player1Id, string? Player2Id, string? SceneLabel)>(StringComparer.OrdinalIgnoreCase);
+
             var neededPlayerIds = new HashSet<string>(StringComparer.Ordinal);
             foreach (var f in rawFiles)
             {
@@ -329,6 +332,16 @@ public class MatchController : ControllerBase
                 {
                     if (!IsVirtualPlayerId(meta.Player1Id)) neededPlayerIds.Add(meta.Player1Id);
                     if (!IsVirtualPlayerId(meta.Player2Id)) neededPlayerIds.Add(meta.Player2Id);
+                }
+                else
+                {
+                    var inferred = TryInferMetadataFromLogFile(f.FullName);
+                    if (inferred.Mode != null || inferred.Port != null || inferred.Player1Id != null)
+                    {
+                        inferredByFile[mid] = inferred;
+                        if (!IsVirtualPlayerId(inferred.Player1Id)) neededPlayerIds.Add(inferred.Player1Id!);
+                        if (!IsVirtualPlayerId(inferred.Player2Id)) neededPlayerIds.Add(inferred.Player2Id!);
+                    }
                 }
             }
 
@@ -379,6 +392,32 @@ public class MatchController : ControllerBase
                     );
                 }
 
+                if (inferredByFile.TryGetValue(mid, out var inferred))
+                {
+                    var isStory = string.Equals(inferred.Mode, "story", StringComparison.OrdinalIgnoreCase);
+                    var p1Name = ResolveName(inferred.Player1Id) ?? (isStory ? "Story Player (Legacy Log)" : null);
+                    var p2Name = ResolveName(inferred.Player2Id)
+                        ?? (isStory
+                            ? (string.IsNullOrEmpty(inferred.SceneLabel) ? "AI Opponent" : $"AI Opponent ({inferred.SceneLabel})")
+                            : null);
+
+                    return new MatchLogFileInfo(
+                        MatchId: mid,
+                        FileName: f.Name,
+                        FileSizeBytes: f.Length,
+                        LastModifiedUtc: f.LastWriteTimeUtc,
+                        CreatedAtUtc: f.CreationTimeUtc,
+                        Mode: inferred.Mode,
+                        Status: "archived",
+                        Player1Id: inferred.Player1Id,
+                        Player2Id: inferred.Player2Id,
+                        Player1Name: p1Name,
+                        Player2Name: p2Name,
+                        ServerIp: null,
+                        ServerPort: inferred.Port
+                    );
+                }
+
                 return new MatchLogFileInfo(
                     MatchId: mid,
                     FileName: f.Name,
@@ -393,6 +432,98 @@ public class MatchController : ControllerBase
         catch (Exception ex)
         {
             return StatusCode(StatusCodes.Status500InternalServerError, new { message = $"Error listing log files: {ex.Message}" });
+        }
+    }
+
+    private static readonly Regex LogModeRegex = new(
+        @"(?:-mode\s+|mode\s*[=:]\s*)(story|ranked|friendly|pvp)\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex LogPortRegex = new(
+        @"(?:-port\s+|port\s*[=:]\s*)(\d{4,5})\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex LogChapterSceneArgsRegex = new(
+        @"-chapterId\s+(\d+)\s+-sceneId\s+(\d+)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex LogChapterSceneNameRegex = new(
+        @"\bC(\d+)_?S(\d+)(?:_Server|\b)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex LogPlayerIdRegex = new(
+        @"player(?:Id|_id)\s*[=:]\s*([a-fA-F0-9]{24})\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static (string? Mode, int? Port, string? Player1Id, string? Player2Id, string? SceneLabel) TryInferMetadataFromLogFile(string fullPath)
+    {
+        try
+        {
+            const int maxBytes = 65536;
+            using var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var len = (int)Math.Min(fs.Length, maxBytes);
+            if (len <= 0) return (null, null, null, null, null);
+
+            var buffer = new byte[len];
+            int totalRead = 0;
+            while (totalRead < len)
+            {
+                int read = fs.Read(buffer, totalRead, len - totalRead);
+                if (read == 0) break;
+                totalRead += read;
+            }
+
+            var snippet = Encoding.UTF8.GetString(buffer, 0, totalRead);
+
+            string? mode = null;
+            var modeMatch = LogModeRegex.Match(snippet);
+            if (modeMatch.Success)
+            {
+                mode = modeMatch.Groups[1].Value.ToLowerInvariant();
+            }
+            else if (snippet.Contains("StoryEncounterRegistry", StringComparison.OrdinalIgnoreCase)
+                     || snippet.Contains("MD_PVE_", StringComparison.OrdinalIgnoreCase)
+                     || snippet.Contains("PlotSequencer", StringComparison.OrdinalIgnoreCase))
+            {
+                mode = "story";
+            }
+
+            int? port = null;
+            var portMatch = LogPortRegex.Match(snippet);
+            if (portMatch.Success && int.TryParse(portMatch.Groups[1].Value, out int parsedPort))
+            {
+                port = parsedPort;
+            }
+
+            string? sceneLabel = null;
+            var csArgs = LogChapterSceneArgsRegex.Match(snippet);
+            if (csArgs.Success && int.TryParse(csArgs.Groups[1].Value, out int ch) && int.TryParse(csArgs.Groups[2].Value, out int sc) && ch >= 0 && sc >= 0)
+            {
+                sceneLabel = $"C{ch}·S{sc}";
+            }
+            else
+            {
+                var csName = LogChapterSceneNameRegex.Match(snippet);
+                if (csName.Success)
+                {
+                    sceneLabel = $"C{csName.Groups[1].Value}·S{csName.Groups[2].Value}";
+                }
+            }
+
+            var playerIds = LogPlayerIdRegex.Matches(snippet)
+                .Select(m => m.Groups[1].Value)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(2)
+                .ToList();
+
+            string? p1 = playerIds.Count > 0 ? playerIds[0] : null;
+            string? p2 = playerIds.Count > 1 ? playerIds[1] : null;
+
+            return (mode, port, p1, p2, sceneLabel);
+        }
+        catch
+        {
+            return (null, null, null, null, null);
         }
     }
 
@@ -584,24 +715,18 @@ public class MatchController : ControllerBase
                 }
             }
 
-            if (!string.Equals(match.Mode, "story", StringComparison.OrdinalIgnoreCase))
-            {
-                var history = await _historyService.ArchiveAsync(match);
+            // Archive all finished matches (including story) so Admin Server Diagnostics can always resolve combatants & mode.
+            // Player-facing /Match/history, ranked history, and BalanceAnalyticsService explicitly filter out story matches.
+            var history = await _historyService.ArchiveAsync(match);
 
-                // Log quest/reward actions in pvp and ranked modes
-                if ((match.Mode == "pvp" || match.Mode == "ranked") && player1Id != null && facts1 != null && facts2 != null)
-                {
-                    await _actionService.LogActionAsync(player1Id, "MatchResult", history.Id, facts1);
-                    await _actionService.LogActionAsync(player2Id!, "MatchResult", history.Id, facts2);
-                }
-                Console.WriteLine($"[Match] Result recorded: match={matchId} mode={match.Mode} status={dto.Status} " +
-                                  $"winner={dto.Result?.WinnerId ?? "-"} history={history.Id}");
-            }
-            else
+            // Log quest/reward actions in pvp and ranked modes
+            if ((match.Mode == "pvp" || match.Mode == "ranked") && player1Id != null && facts1 != null && facts2 != null)
             {
-                Console.WriteLine($"[Match] Story match finished (skipped MatchHistory archive): match={matchId} status={dto.Status} " +
-                                  $"winner={dto.Result?.WinnerId ?? "-"}");
+                await _actionService.LogActionAsync(player1Id, "MatchResult", history.Id, facts1);
+                await _actionService.LogActionAsync(player2Id!, "MatchResult", history.Id, facts2);
             }
+            Console.WriteLine($"[Match] Result recorded: match={matchId} mode={match.Mode} status={dto.Status} " +
+                              $"winner={dto.Result?.WinnerId ?? "-"} history={history.Id}");
             await _matchService.TerminateMatchAsync(match, $"server reported {dto.Status}");
         }
         catch (Exception ex)

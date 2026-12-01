@@ -18,6 +18,12 @@ public class MatchHistoryService : IMatchHistoryService
 
     public async Task<MatchHistory> ArchiveAsync(MatchSession match)
     {
+        var existing = await GetByMatchIdAsync(match.MatchId);
+        if (existing != null)
+        {
+            return existing;
+        }
+
         var versionConfig = await _gameVersionService.GetVersionConfigAsync();
         string patchVersion = string.IsNullOrWhiteSpace(versionConfig?.LatestVersion)
             ? "1.0.0"

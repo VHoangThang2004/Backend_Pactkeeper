@@ -12,17 +12,20 @@ public class StoryController : ControllerBase
 {
     private readonly IStoryProgressService _storyService;
     private readonly IMatchSessionService _matchService;
+    private readonly IMatchHistoryService _historyService;
     private readonly MatchmakingService _matchmakingService;
     private readonly IChapterConfigService _chapterConfigService;
 
     public StoryController(
         IStoryProgressService storyService,
         IMatchSessionService matchService,
+        IMatchHistoryService historyService,
         MatchmakingService matchmakingService,
         IChapterConfigService chapterConfigService)
     {
         _storyService = storyService;
         _matchService = matchService;
+        _historyService = historyService;
         _matchmakingService = matchmakingService;
         _chapterConfigService = chapterConfigService;
     }
@@ -458,8 +461,22 @@ public class StoryController : ControllerBase
                                    (m.Status == "pending" || m.Status == "active"))
                        .ToList();
 
+        var isCompletedReason = reason.Contains("complete", StringComparison.OrdinalIgnoreCase)
+            || reason.Contains("finished", StringComparison.OrdinalIgnoreCase);
+
         foreach (var m in stale)
+        {
+            try
+            {
+                m.Status = isCompletedReason ? "completed" : "abandoned";
+                await _historyService.ArchiveAsync(m);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[Story] Failed to archive story match {m.MatchId}: {ex.Message}");
+            }
             await _matchService.TerminateMatchAsync(m, reason);
+        }
 
         return stale.Count;
     }

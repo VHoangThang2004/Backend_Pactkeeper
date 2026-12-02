@@ -10,7 +10,7 @@ public interface IGameEventService
     Task<EventActionResultDto> ClaimAscensionRewardAsync(string playerId, int requiredLevel);
     Task<EventActionResultDto> RecordWebsiteVisitAsync(string playerId);
     Task<EventActionResultDto> ClaimWebsiteRewardAsync(string playerId);
-    Task<int> TryConsumeX2FirstTopUpBonusAsync(string playerId, int baseGemsAmount);
+    Task<int> TryConsumeX2FirstTopUpBonusAsync(string playerId, string? topUpPackId, int baseGemsAmount);
 
     Task<List<AdminEventConfigDto>> GetAdminEventConfigsAsync();
     Task<(bool Success, string? Error, AdminEventConfigDto? Config)> ActivateEventAsync(

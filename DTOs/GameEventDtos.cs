@@ -29,6 +29,7 @@ public record EventItemStateDto(
     int UnlockedLoginDays,
     List<LoginDaySlotDto> LoginDays,
     bool X2FirstTopUpUsed,
+    List<string> X2UsedPackIds,
     List<AscensionRewardSlotDto> AscensionItems,
     int VisitRewardGems,
     bool WebsiteVisited,

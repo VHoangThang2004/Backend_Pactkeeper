@@ -474,7 +474,10 @@ public class PaymentController(
         int bonusGems = 0;
         if (order.GemsAmount > 0)
         {
-            bonusGems = await eventService.TryConsumeX2FirstTopUpBonusAsync(order.PlayerId, order.GemsAmount);
+            bonusGems = await eventService.TryConsumeX2FirstTopUpBonusAsync(
+                order.PlayerId,
+                order.TopUpPackId,
+                order.GemsAmount);
             await profileService.AddGemsAsync(order.PlayerId, order.GemsAmount + bonusGems);
         }
 

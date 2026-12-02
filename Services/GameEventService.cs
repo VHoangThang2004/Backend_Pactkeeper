@@ -21,15 +21,21 @@ public class GameEventService : IGameEventService
     private readonly IMongoRepository<GameEventConfig> _configRepo;
     private readonly IMongoRepository<PlayerEventProgress> _progressRepo;
     private readonly IPlayerProfileService _profileService;
+    private readonly IMongoRepository<TopUpPack> _topUpPackRepo;
+    private readonly IMongoRepository<PurchaseOrder> _purchaseOrderRepo;
 
     public GameEventService(
         IMongoRepository<GameEventConfig> configRepo,
         IMongoRepository<PlayerEventProgress> progressRepo,
-        IPlayerProfileService profileService)
+        IPlayerProfileService profileService,
+        IMongoRepository<TopUpPack> topUpPackRepo,
+        IMongoRepository<PurchaseOrder> purchaseOrderRepo)
     {
         _configRepo = configRepo;
         _progressRepo = progressRepo;
         _profileService = profileService;
+        _topUpPackRepo = topUpPackRepo;
+        _purchaseOrderRepo = purchaseOrderRepo;
     }
 
     public static string GetVietnamDateKey(DateTime utcNow)
@@ -63,6 +69,10 @@ public class GameEventService : IGameEventService
 
         bool dirty = SyncAndRecordLogin(progress, configs, now);
         if (SyncAscensionCompletionFlag(progress, configs))
+            dirty = true;
+
+        var activeGemPackIds = await GetActiveGemPackIdsAsync();
+        if (await SyncX2PerPackProgressAsync(progress, configs, activeGemPackIds))
             dirty = true;
 
         if (dirty)
@@ -305,9 +315,9 @@ public class GameEventService : IGameEventService
             BuildOverviewDto(configs, progress, playerLevel, playerGems, now));
     }
 
-    public async Task<int> TryConsumeX2FirstTopUpBonusAsync(string playerId, int baseGemsAmount)
+    public async Task<int> TryConsumeX2FirstTopUpBonusAsync(string playerId, string? topUpPackId, int baseGemsAmount)
     {
-        if (string.IsNullOrWhiteSpace(playerId) || baseGemsAmount <= 0)
+        if (string.IsNullOrWhiteSpace(playerId) || string.IsNullOrWhiteSpace(topUpPackId) || baseGemsAmount <= 0)
             return 0;
 
         var now = DateTime.UtcNow;
@@ -316,13 +326,29 @@ public class GameEventService : IGameEventService
             return 0;
 
         var progress = await GetOrCreateProgressAsync(playerId);
-        SyncAndRecordLogin(progress, configs, now);
+        bool dirty = SyncAndRecordLogin(progress, configs, now);
 
-        if (progress.X2FirstTopUpUsed)
+        var activeGemPackIds = await GetActiveGemPackIdsAsync();
+        if (await SyncX2PerPackProgressAsync(progress, configs, activeGemPackIds))
+            dirty = true;
+
+        string normalizedPackId = topUpPackId.Trim();
+        progress.X2UsedPackIds ??= [];
+
+        if (progress.X2UsedPackIds.Contains(normalizedPackId, StringComparer.Ordinal))
+        {
+            if (dirty)
+            {
+                progress.UpdatedAt = now;
+                await _progressRepo.UpdateAsync(progress.Id, progress);
+            }
             return 0;
+        }
 
-        progress.X2FirstTopUpUsed = true;
+        progress.X2UsedPackIds.Add(normalizedPackId);
         progress.X2FirstTopUpUsedAt = now;
+        progress.X2FirstTopUpUsed = activeGemPackIds.Count > 0 &&
+                                    activeGemPackIds.All(id => progress.X2UsedPackIds.Contains(id, StringComparer.Ordinal));
         progress.UpdatedAt = now;
         await _progressRepo.UpdateAsync(progress.Id, progress);
 
@@ -506,6 +532,7 @@ public class GameEventService : IGameEventService
             existing.LoginDateKeys ??= [];
             existing.ClaimedLoginDays ??= [];
             existing.ClaimedAscensionLevels ??= [];
+            existing.X2UsedPackIds ??= [];
             return existing;
         }
 
@@ -558,8 +585,70 @@ public class GameEventService : IGameEventService
                 progress.X2TopUpCycleNumber = targetCycle;
                 progress.X2FirstTopUpUsed = false;
                 progress.X2FirstTopUpUsedAt = null;
+                progress.X2UsedPackIds.Clear();
                 dirty = true;
             }
+        }
+
+        return dirty;
+    }
+
+    private async Task<List<string>> GetActiveGemPackIdsAsync()
+    {
+        var packs = await _topUpPackRepo.GetAllAsync() ?? [];
+        return packs
+            .Where(p => p.IsAvailable && p.GemsAmount > 0 && !string.IsNullOrWhiteSpace(p.Id))
+            .Select(p => p.Id.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private async Task<bool> SyncX2PerPackProgressAsync(
+        PlayerEventProgress progress,
+        Dictionary<string, GameEventConfig> configs,
+        List<string> activeGemPackIds)
+    {
+        bool dirty = false;
+        progress.X2UsedPackIds ??= [];
+
+        if (!configs.TryGetValue(GameEventKeys.X2FirstTopUp, out var x2Cfg))
+            return false;
+
+        // Legacy self-healing migration: accounts that already consumed account-wide X2 before per-pack support
+        if (progress.X2FirstTopUpUsed && progress.X2UsedPackIds.Count == 0)
+        {
+            var orders = await _purchaseOrderRepo.GetAllByFilterAsync(
+                o => o.PlayerId == progress.PlayerId &&
+                     o.Status == PurchaseOrderStatus.Confirmed &&
+                     o.GemsAmount > 0) ?? [];
+
+            foreach (var order in orders)
+            {
+                if (string.IsNullOrWhiteSpace(order.TopUpPackId))
+                    continue;
+
+                var effectiveTime = order.ConfirmedAt ?? order.CreatedAt;
+                if (x2Cfg.StartAtUtc.HasValue && effectiveTime < x2Cfg.StartAtUtc.Value)
+                    continue;
+                if (x2Cfg.EndAtUtc.HasValue && effectiveTime > x2Cfg.EndAtUtc.Value)
+                    continue;
+
+                string packId = order.TopUpPackId.Trim();
+                if (!progress.X2UsedPackIds.Contains(packId, StringComparer.Ordinal))
+                {
+                    progress.X2UsedPackIds.Add(packId);
+                    dirty = true;
+                }
+            }
+        }
+
+        bool allPacksUsed = activeGemPackIds.Count > 0 &&
+                            activeGemPackIds.All(id => progress.X2UsedPackIds.Contains(id, StringComparer.Ordinal));
+
+        if (progress.X2FirstTopUpUsed != allPacksUsed)
+        {
+            progress.X2FirstTopUpUsed = allPacksUsed;
+            dirty = true;
         }
 
         return dirty;
@@ -650,6 +739,7 @@ public class GameEventService : IGameEventService
             int unlockedLoginDays = 0;
             var loginSlots = new List<LoginDaySlotDto>();
             bool x2Used = false;
+            var x2UsedPackIds = new List<string>();
             var ascensionSlots = new List<AscensionRewardSlotDto>();
             int visitRewardGems = 0;
             bool websiteVisited = false;
@@ -680,6 +770,7 @@ public class GameEventService : IGameEventService
 
                 case GameEventKeys.X2FirstTopUp:
                 {
+                    x2UsedPackIds = (progress.X2UsedPackIds ?? []).ToList();
                     x2Used = progress.X2FirstTopUpUsed;
                     isCompleted = x2Used;
                     isVisible = IsTimedEventActiveNow(cfg, now);
@@ -729,6 +820,7 @@ public class GameEventService : IGameEventService
                 UnlockedLoginDays: unlockedLoginDays,
                 LoginDays: loginSlots,
                 X2FirstTopUpUsed: x2Used,
+                X2UsedPackIds: x2UsedPackIds,
                 AscensionItems: ascensionSlots,
                 VisitRewardGems: visitRewardGems,
                 WebsiteVisited: websiteVisited,

@@ -65,10 +65,11 @@ public class PlayerEventProgress
     public List<string> LoginDateKeys { get; set; } = [];
     public List<int> ClaimedLoginDays { get; set; } = [];
 
-    // 2. X2 First Top Up (resets when X2TopUpCycleNumber != config.CycleNumber)
+    // 2. X2 First Top Up (per-pack first purchase; resets when X2TopUpCycleNumber != config.CycleNumber)
     public int X2TopUpCycleNumber { get; set; } = 1;
     public bool X2FirstTopUpUsed { get; set; } = false;
     public DateTime? X2FirstTopUpUsedAt { get; set; }
+    public List<string> X2UsedPackIds { get; set; } = [];
 
     // 3. Ascension Rewards (one-time per account; ends once all milestones are claimed)
     public List<int> ClaimedAscensionLevels { get; set; } = [];

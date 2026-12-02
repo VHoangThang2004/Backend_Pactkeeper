@@ -1,10 +1,12 @@
 using System.Text.Json.Serialization;
+using MongoDB.Bson.Serialization.Attributes;
 
 namespace GameInventoryApi.Models;
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum RewardType { Unit, Weapon, Trinket, Gems }
 
+[BsonIgnoreExtraElements]
 public class Reward
 {
     public RewardType Type { get; set; }

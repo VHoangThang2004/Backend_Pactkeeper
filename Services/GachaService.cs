@@ -232,22 +232,45 @@ public class GachaService(
         int totalCount = sorted.Count;
         int totalPages = totalCount == 0 ? 0 : (int)Math.Ceiling((double)totalCount / pageSize);
 
-        var paged = sorted
+        var rawPage = sorted
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
-            .Select(r => new GachaHistoryEntryDto(
-                r.Id,
-                r.BannerId,
-                r.BannerName,
-                r.PullType,
-                r.GemsSpent,
-                r.ItemsWon.Select(i => new GachaPullResultItemDto(
+            .ToList();
+
+        var bannerNameCache = new Dictionary<string, string>(StringComparer.Ordinal);
+        var paged = new List<GachaHistoryEntryDto>(rawPage.Count);
+
+        foreach (var r in rawPage)
+        {
+            string resolvedBannerName = r.BannerName;
+            if (string.IsNullOrWhiteSpace(resolvedBannerName) && !string.IsNullOrWhiteSpace(r.BannerId))
+            {
+                if (!bannerNameCache.TryGetValue(r.BannerId, out resolvedBannerName!))
+                {
+                    var b = await bannerService.GetByIdAsync(r.BannerId);
+                    resolvedBannerName = b?.Name ?? string.Empty;
+                    bannerNameCache[r.BannerId] = resolvedBannerName;
+                }
+            }
+
+            var mappedItems = (r.ItemsWon ?? [])
+                .Where(i => i?.Reward != null)
+                .Select(i => new GachaPullResultItemDto(
                     new RewardDto(i.Reward.Type, i.Reward.DefinitionId, i.Reward.ClassId, i.Reward.Amount),
                     i.IsDuplicate,
-                    i.CompensationGems)).ToList(),
+                    i.CompensationGems))
+                .ToList();
+
+            paged.Add(new GachaHistoryEntryDto(
+                r.Id,
+                r.BannerId,
+                resolvedBannerName ?? string.Empty,
+                r.PullType,
+                r.GemsSpent,
+                mappedItems,
                 r.Timestamp
-            ))
-            .ToList();
+            ));
+        }
 
         return new GachaHistoryResponseDto(paged, totalCount, page, pageSize, totalPages);
     }

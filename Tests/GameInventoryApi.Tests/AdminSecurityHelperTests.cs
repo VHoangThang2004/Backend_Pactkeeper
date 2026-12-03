@@ -17,6 +17,7 @@ public class AdminSecurityHelperTests
     {
         var hash = AdminSecurityHelper.HashPassword("Pactkeeper@2026");
         Assert.StartsWith("pbkdf2$100000$", hash);
+        Assert.True(AdminSecurityHelper.IsHashedPassword(hash));
         Assert.True(AdminSecurityHelper.VerifyPassword("Pactkeeper@2026", hash));
     }
 
@@ -47,6 +48,8 @@ public class AdminSecurityHelperTests
     [Trait("Type", "B")]
     public void UTCID04_VerifyPassword_LegacyPlaintext_MatchesExactString()
     {
+        Assert.False(AdminSecurityHelper.IsHashedPassword("admin123"));
+        Assert.False(AdminSecurityHelper.IsHashedPassword("pbkdf2$100000$not-base64!$***"));
         Assert.True(AdminSecurityHelper.VerifyPassword("admin123", "admin123"));
         Assert.False(AdminSecurityHelper.VerifyPassword("Admin123", "admin123"));
     }

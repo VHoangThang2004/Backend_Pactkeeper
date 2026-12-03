@@ -233,6 +233,31 @@ public static class AdminSecurityHelper
         return EnforceRolePermissionBoundaries(normalizedRole, merged);
     }
 
+    public static bool IsHashedPassword(string? storedHash)
+    {
+        if (string.IsNullOrEmpty(storedHash) || !storedHash.StartsWith($"{HashPrefix}$", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var parts = storedHash.Split('$');
+        if (parts.Length != 4 || !int.TryParse(parts[1], out var iterations) || iterations <= 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            var salt = Convert.FromBase64String(parts[2]);
+            var hash = Convert.FromBase64String(parts[3]);
+            return salt.Length > 0 && hash.Length > 0;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+
     public static string HashPassword(string password)
     {
         var salt = RandomNumberGenerator.GetBytes(SaltSizeBytes);

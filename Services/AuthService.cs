@@ -140,6 +140,10 @@ public class AuthService : IAuthService
         }
 
         var now = DateTime.UtcNow;
+        if (!AdminSecurityHelper.IsHashedPassword(user.PasswordHash))
+        {
+            user.PasswordHash = AdminSecurityHelper.HashPassword(dto.Password);
+        }
         user.LastLoginAt = now;
         user.LastLoginIp = ipAddress ?? user.LastLoginIp;
         await _userRepository.UpdateAsync(user.Id, user);

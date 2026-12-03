@@ -274,13 +274,14 @@ public static class SeedData
         {
             if (!await users.Find(u => u.Username == "moderator").AnyAsync())
             {
-                await users.InsertOneAsync(new User { Username = "moderator", PasswordHash = "admin123", Role = "Moderator", HasPassword = true });
+                await users.InsertOneAsync(new User { Username = "moderator", PasswordHash = AdminSecurityHelper.HashPassword("admin123"), Role = "Moderator", HasPassword = true });
             }
             if (!await users.Find(u => u.Username == "techsupport").AnyAsync())
             {
-                await users.InsertOneAsync(new User { Username = "techsupport", PasswordHash = "admin123", Role = "Technical Support", HasPassword = true });
+                await users.InsertOneAsync(new User { Username = "techsupport", PasswordHash = AdminSecurityHelper.HashPassword("admin123"), Role = "Technical Support", HasPassword = true });
             }
             Console.WriteLine("[Seed] Users already seeded, ensured moderator and techsupport accounts.");
+            await MigratePlaintextPasswordsAsync(users);
             return;
         }
 
@@ -288,21 +289,48 @@ public static class SeedData
         await users.DeleteManyAsync(_ => true);
         await profiles.DeleteManyAsync(_ => true);
 
-        var admin = new User { Username = "admin", PasswordHash = "admin123", Role = "Admin", HasPassword = true };
+        var admin = new User { Username = "admin", PasswordHash = AdminSecurityHelper.HashPassword("admin123"), Role = "Admin", HasPassword = true };
         await users.InsertOneAsync(admin);
 
-        var server = new User { Username = "gameserver", PasswordHash = "server-secret-changeme", Role = "Server", HasPassword = true };
+        var server = new User { Username = "gameserver", PasswordHash = AdminSecurityHelper.HashPassword("server-secret-changeme"), Role = "Server", HasPassword = true };
         await users.InsertOneAsync(server);
 
-        var player1 = new User { Username = "player1", PasswordHash = "player123", Role = "Player", HasPassword = true };
+        var player1 = new User { Username = "player1", PasswordHash = AdminSecurityHelper.HashPassword("player123"), Role = "Player", HasPassword = true };
         await users.InsertOneAsync(player1);
         await SeedPlayerProfileAsync(database, player1.Id, player1.Username);
 
-        var player2 = new User { Username = "player2", PasswordHash = "player123", Role = "Player", HasPassword = true };
+        var player2 = new User { Username = "player2", PasswordHash = AdminSecurityHelper.HashPassword("player123"), Role = "Player", HasPassword = true };
         await users.InsertOneAsync(player2);
         await SeedPlayerProfileAsync(database, player2.Id, player2.Username);
 
         Console.WriteLine("[Seed] Users seeded.");
+        await MigratePlaintextPasswordsAsync(users);
+    }
+
+    private static async Task MigratePlaintextPasswordsAsync(IMongoCollection<User> users)
+    {
+        var allUsersWithPassword = await users
+            .Find(u => u.PasswordHash != null && u.PasswordHash != "")
+            .ToListAsync();
+
+        var migratedCount = 0;
+        foreach (var user in allUsersWithPassword)
+        {
+            if (AdminSecurityHelper.IsHashedPassword(user.PasswordHash))
+            {
+                continue;
+            }
+
+            var hashedPassword = AdminSecurityHelper.HashPassword(user.PasswordHash);
+            var update = Builders<User>.Update.Set(u => u.PasswordHash, hashedPassword);
+            await users.UpdateOneAsync(u => u.Id == user.Id, update);
+            migratedCount++;
+        }
+
+        if (migratedCount > 0)
+        {
+            Console.WriteLine($"[Seed] Migrated {migratedCount} plaintext user password(s) across all roles to PBKDF2-SHA256.");
+        }
     }
 
     private static async Task SeedPlayerProfileAsync(IMongoDatabase database, string playerId, string username)

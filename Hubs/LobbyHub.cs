@@ -45,6 +45,8 @@ public class LobbyHub : Hub
         return !string.Equals(AdminSecurityHelper.NormalizeRoleName(role), "Player", StringComparison.OrdinalIgnoreCase);
     }
 
+    // Registers the player's SignalR connection in a per-playerId group, marks them online
+    // in IUserPresenceTracker, and broadcasts OnFriendPresenceChanged to all accepted friends.
     public override async Task OnConnectedAsync()
     {
         if (IsStaff(Context.User))
@@ -89,6 +91,8 @@ public class LobbyHub : Hub
         await base.OnConnectedAsync();
     }
 
+    // Cleans up the connection group and, if no other tabs/devices remain for this player,
+    // broadcasts offline status to all accepted friends.
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
         if (IsStaff(Context.User))

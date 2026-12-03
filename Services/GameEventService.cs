@@ -315,6 +315,11 @@ public class GameEventService : IGameEventService
             BuildOverviewDto(configs, progress, playerLevel, playerGems, now));
     }
 
+    /// <summary>
+    /// Checks if the X2 First Top-Up event is active and whether this player has not yet consumed
+    /// the bonus for the given packId. Marks the pack as used and returns bonusGems (= baseGemsAmount),
+    /// or 0 if ineligible/already used.
+    /// </summary>
     public async Task<int> TryConsumeX2FirstTopUpBonusAsync(string playerId, string? topUpPackId, int baseGemsAmount)
     {
         if (string.IsNullOrWhiteSpace(playerId) || string.IsNullOrWhiteSpace(topUpPackId) || baseGemsAmount <= 0)

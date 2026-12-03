@@ -16,6 +16,7 @@ public class GachaBannerController : ControllerBase
     public GachaBannerController(IGachaBannerService service) => _service = service;
 
     // GET /api/gachabanner/active — active non-expired banners (publicly viewable by Guests too)
+    // Entry point for client banner discovery: returns IsActive banners within StartDate..ExpiryDate.
     [HttpGet("active")]
     [AllowAnonymous]
     public async Task<ActionResult<List<GachaBannerDto>>> GetActive()
@@ -34,6 +35,7 @@ public class GachaBannerController : ControllerBase
     }
 
     // GET /api/gachabanner/{id}/droprates — any authenticated user
+    // Computes normalized percentage drop rates from each BannerItem's relative Weight for the UI rates popup.
     [HttpGet("{id}/droprates")]
     public async Task<ActionResult<BannerDropRatesDto>> GetDropRates(string id)
     {

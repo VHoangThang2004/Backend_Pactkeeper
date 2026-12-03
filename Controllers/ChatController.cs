@@ -41,6 +41,7 @@ public class ChatController : ControllerBase
     }
 
     // GET /api/chat/messages/{friendPlayerId}
+    // Step 3a (Chat History): returns up to 50 recent messages; rejects with "not_friends" if not mutual friends.
     [HttpGet("messages/{friendPlayerId}")]
     public async Task<ActionResult<List<ChatMessageDto>>> GetMessages(string friendPlayerId)
     {
@@ -59,6 +60,8 @@ public class ChatController : ControllerBase
     }
 
     // POST /api/chat/messages
+    // Step 3b (Send Message): verifies mutual friendship, persists ChatMessage in MongoDB,
+    // and pushes ReceiveDirectMessage to the recipient's LobbyHub group.
     [HttpPost("messages")]
     public async Task<ActionResult<ChatMessageDto>> SendMessage([FromBody] SendMessageRequestDto dto)
     {

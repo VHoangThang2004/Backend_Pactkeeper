@@ -286,6 +286,9 @@ public class PlayerProfileService : IPlayerProfileService
                 equippedIds.Contains(t.OwnedTrinketId)))
             .ToList();
     }
+    /// <summary>
+    /// Credits purchased (plus any X2 bonus) gems to the player's MongoDB profile.
+    /// </summary>
     public async Task AddGemsAsync(string playerId, int gems)
     {
         var profile = await _repository.GetByFilterAsync(p => p.PlayerId == playerId);
@@ -392,6 +395,10 @@ public class PlayerProfileService : IPlayerProfileService
         return matched != null;
     }
 
+    /// <summary>
+    /// Grants bundled units, weapons, and trinkets from a confirmed TopUpPack purchase,
+    /// generating a fresh Owned* GUID for each granted item.
+    /// </summary>
     public async Task GrantItemsAsync(string playerId, List<int> unitDefIds, List<int> weaponDefIds, List<int> trinketDefIds)
     {
         if (unitDefIds.Count == 0 && weaponDefIds.Count == 0 && trinketDefIds.Count == 0) return;
@@ -449,6 +456,8 @@ public class PlayerProfileService : IPlayerProfileService
     // Applies a single Reward to an already-loaded profile (mutates in place, caller persists).
     // rewardTier drives duplicate-compensation gem amounts (see DuplicateCompensation); callers
     // outside gacha context (e.g. mission/quest rewards) can leave it at the default.
+    // Core reward & duplicate-handling entry point: credits gems, adds new equipment/units,
+    // unlocks new classes on existing units, or converts duplicates into compensation gems.
     public static (bool IsDuplicate, int CompensationGems) ApplyReward(PlayerProfile profile, Reward reward, int rewardTier = 1)
     {
         switch (reward.Type)

@@ -64,6 +64,7 @@ public class FriendsController : ControllerBase
         return Ok(requests);
     }
 
+    // Step 1 (Search): searches non-self players by normalized username/ID and attaches relationshipStatus
     [HttpGet("search")]
     public async Task<ActionResult<List<SearchPlayerResultDto>>> Search([FromQuery] string q, [FromQuery] int limit = 10)
     {
@@ -77,6 +78,7 @@ public class FriendsController : ControllerBase
         return Ok(results);
     }
 
+    // Step 2a (Send Request): creates a pending Friendship (or auto-accepts if mutual) and notifies target via LobbyHub
     [HttpPost("request")]
     public async Task<ActionResult> SendRequest([FromBody] SendFriendRequestDto dto)
     {
@@ -131,6 +133,8 @@ public class FriendsController : ControllerBase
         return Ok(new { message });
     }
 
+    // Step 2b (Accept Request): marks Friendship as "accepted", notifies both players via FriendRequestAccepted,
+    // and immediately exchanges OnFriendPresenceChanged so online indicators update live.
     [HttpPost("requests/{requestId}/accept")]
     public async Task<ActionResult> AcceptRequest(string requestId)
     {
@@ -208,6 +212,8 @@ public class FriendsController : ControllerBase
     // Friendly Match Invite Endpoints
     // -------------------------------------------------------
 
+    // Step 4a (Send Challenge): validates online/non-match state, creates a 30s FriendlyMatchInvite,
+    // and pushes ReceiveMatchInvite to the target player via LobbyHub.
     [HttpPost("match/invite")]
     public async Task<ActionResult> SendMatchInvite([FromBody] SendMatchInviteDto dto)
     {
@@ -244,6 +250,8 @@ public class FriendsController : ControllerBase
         return Ok(new { inviteId = invite.Id });
     }
 
+    // Step 4b (Accept Challenge): validates pending/unexpired invite, spawns a friendly match via Matchmaker,
+    // marks both players InMatch, and pushes MatchReady to both players simultaneously.
     [HttpPost("match/invite/{inviteId}/accept")]
     public async Task<ActionResult<MatchSessionJoinInfoDto>> AcceptMatchInvite(string inviteId)
     {

@@ -43,6 +43,8 @@ public class PaymentController(
     }
 
     // POST /api/payment/create-order
+    // Step 1 of main payment flow: validates pack availability, generates a PayOS checkout link,
+    // and persists a Pending PurchaseOrder in MongoDB before returning checkoutUrl to the client.
     [HttpPost("create-order")]
     [Authorize(Roles = "Player")]
     public async Task<ActionResult<CreateOrderResponseDto>> CreateOrder([FromBody] CreateOrderRequestDto dto)
@@ -53,6 +55,7 @@ public class PaymentController(
         var pack = await topUpPackService.GetByIdAsync(dto.PackId);
         if (pack == null || !pack.IsAvailable) return BadRequest("Pack not found or unavailable.");
 
+        // Use Unix ms timestamp as PayOS-compatible numeric orderCode
         long orderCode = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         string checkoutUrl;
 
@@ -60,6 +63,7 @@ public class PaymentController(
         {
             try
             {
+                // PayOS enforces a 25-character limit on payment descriptions
                 var rawDesc = $"{pack.Name} ({pack.GemsAmount} gems)";
                 var request = new CreatePaymentLinkRequest
                 {
@@ -76,6 +80,7 @@ public class PaymentController(
             }
             catch (Exception ex)
             {
+                // Fall back to a mock checkout URL if PayOS API call fails so diagnostics capture the error
                 Console.WriteLine($"[Payment] PayOS SDK error: {ex.Message}. Using mock.");
                 await diagnosticsService.LogAsync(
                     category: "PAYMENT_ERROR",
@@ -91,10 +96,12 @@ public class PaymentController(
         }
         else
         {
+            // Local/dev fallback when PayOS credentials are not configured
             checkoutUrl = $"https://checkout.payos.vn/oauth/iframe?id=mock_{orderCode}&amount={pack.PriceVnd}";
             Console.WriteLine($"[Payment-Mock] Order {orderCode} for {playerId}, pack {pack.Name}");
         }
 
+        // Persist denormalized order snapshot (gems, amount, items) so fulfillment needs no second pack lookup
         await orderService.CreateOrderAsync(playerId, pack, orderCode, checkoutUrl);
 
         return Ok(new CreateOrderResponseDto(orderCode, checkoutUrl, "PENDING"));
@@ -327,6 +334,8 @@ public class PaymentController(
     }
 
     // POST /api/payment/sync/{orderCode} — called by SDK frontend or client to actively reconcile an order
+    // Active Reconciliation Path (complements the async webhook):
+    // Short-circuits if already finalized, expires orders older than 15m, or queries PayOS directly.
     [HttpPost("sync/{orderCode}")]
     [AllowAnonymous]
     public async Task<IActionResult> SyncOrder(long orderCode, [FromQuery] string? status)
@@ -334,6 +343,7 @@ public class PaymentController(
         var order = await orderService.GetByOrderCodeAsync(orderCode);
         if (order == null) return NotFound(new { message = "Order not found." });
 
+        // Fast-path: webhook or earlier sync already finalized this order
         if (order.Status == PurchaseOrderStatus.Confirmed)
         {
             return Ok(new { status = "PAID", message = "Order already confirmed." });
@@ -359,6 +369,7 @@ public class PaymentController(
         {
             try
             {
+                // Query PayOS as source of truth in case the webhook was delayed or missed
                 var info = await _payOSClient.PaymentRequests.GetAsync(orderCode);
                 var payOSStatus = info.Status.ToString().ToUpperInvariant();
                 if (payOSStatus == "PAID")
@@ -406,6 +417,8 @@ public class PaymentController(
     }
 
     // POST /api/payment/webhook — called by PayOS, no player token
+    // Primary Asynchronous Confirmation Path:
+    // Verifies PayOS HMAC signature, then dispatches confirmation (code "00") or cancellation.
     [HttpPost("webhook")]
     [AllowAnonymous]
     public async Task<IActionResult> PaymentWebhook([FromBody] Webhook webhook)
@@ -432,6 +445,7 @@ public class PaymentController(
             var code = webhook.Code;
             var orderCode = data.OrderCode;
 
+            // PayOS code "00" indicates successful payment; any other code cancels the pending order
             if (code == "00")
             {
                 var success = await HandleOrderConfirmationAsync(orderCode);
@@ -463,14 +477,18 @@ public class PaymentController(
         return Ok();
     }
 
+    // Idempotent fulfillment pipeline shared by PaymentWebhook, SyncOrder, and GetHistory reconciliation
     private async Task<bool> HandleOrderConfirmationAsync(long orderCode)
     {
         var order = await orderService.GetByOrderCodeAsync(orderCode);
         if (order == null) return false;
 
+        // Idempotency guard: only transitions Pending -> Confirmed; prevents double-crediting
+        // if both the PayOS webhook and client sync endpoint fire for the same order.
         var confirmed = await orderService.ConfirmOrderAsync(orderCode);
         if (!confirmed) return false;
 
+        // Consume X2 First Top-Up bonus (if active and unused for this pack) and credit total gems
         int bonusGems = 0;
         if (order.GemsAmount > 0)
         {
@@ -481,6 +499,7 @@ public class PaymentController(
             await profileService.AddGemsAsync(order.PlayerId, order.GemsAmount + bonusGems);
         }
 
+        // Grant any bundled units, weapons, or trinkets attached to the pack snapshot
         await profileService.GrantItemsAsync(
             order.PlayerId,
             order.UnitDefinitionIds,
@@ -490,6 +509,7 @@ public class PaymentController(
         int totalGemsGranted = order.GemsAmount + bonusGems;
         Console.WriteLine($"[Payment-Confirmed] Order {orderCode} confirmed → {order.PlayerId}: +{totalGemsGranted} gems (base={order.GemsAmount}, x2Bonus={bonusGems}), {order.UnitDefinitionIds.Count} units, {order.WeaponDefinitionIds.Count} weapons, {order.TrinketDefinitionIds.Count} trinkets");
 
+        // Record audit trail, create player notification, and push real-time SignalR refresh
         await actionService.LogActionAsync(order.PlayerId, "Purchase", order.Id, new Dictionary<string, object>
         {
             ["packId"] = order.TopUpPackId,

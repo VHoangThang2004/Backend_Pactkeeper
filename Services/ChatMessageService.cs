@@ -89,6 +89,9 @@ public class ChatMessageService : IChatMessageService
             .ToList();
     }
 
+    /// <summary>
+    /// Verifies mutual friendship, persists a new unread ChatMessage, and returns its DTO for SignalR broadcast.
+    /// </summary>
     public async Task<ChatMessageDto> SendMessageAsync(string senderId, string receiverId, string text)
     {
         if (string.IsNullOrWhiteSpace(text))

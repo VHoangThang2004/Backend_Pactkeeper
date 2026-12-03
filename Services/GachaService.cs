@@ -18,10 +18,16 @@ public class GachaService(
         _ => 1
     };
 
+    /// <summary>
+    /// Executes a gacha pull (Single, Five, or Ten) for a player on a banner:
+    /// validates banner window/pull option/gems, runs either the deterministic onboarding pull
+    /// or weighted RNG with hard pity + 50/50 featured guarantee, applies rewards/duplicates,
+    /// and persists the updated profile, GachaResult history, and action telemetry.
+    /// </summary>
     public async Task<(GachaPullResponseDto? Response, string? Error)> PullAsync(
         string playerId, string bannerId, PullType pullType)
     {
-        // Validate banner
+        // Step 1: Validate banner availability, active date window, and configured reward pool
         var banner = await bannerService.GetByIdAsync(bannerId);
         if (banner == null || !banner.IsActive)
             return (null, "Banner not found or inactive.");
@@ -34,27 +40,27 @@ public class GachaService(
         if (banner.Items.Count == 0)
             return (null, "Banner has no items configured.");
 
-        // Validate pull option
+        // Step 2: Validate requested pull option (Single / Five / Ten) and load player profile
         var option = banner.PullOptions.FirstOrDefault(o => o.PullType == pullType);
         if (option == null)
             return (null, $"Pull type '{pullType}' is not available on this banner.");
 
-        // Load player profile
         var profile = await profileService.GetByFilterAsync(p => p.PlayerId == playerId);
         if (profile == null)
             return (null, "Player profile not found.");
 
+        // Tutorial onboarding gate: players in "NeedGacha" must perform a 10x summon
         bool isTutorialFixedPull = profile.OnboardingStage == "NeedGacha";
         if (isTutorialFixedPull && pullType != PullType.Ten)
             return (null, "Please perform a 10x Summon to complete the tutorial.");
 
-        // Check gems
+        // Step 3: Verify gem balance and deduct pull cost upfront before rolling
         if (profile.Gems < option.Price)
             return (null, $"Not enough gems. Required: {option.Price}, have: {profile.Gems}.");
 
-        // Deduct cost upfront
         profile.Gems -= option.Price;
 
+        // Initialize per-banner pity tracking if this is the player's first pull on the banner
         profile.GachaPityByBanner ??= new Dictionary<string, GachaPityState>();
         if (!profile.GachaPityByBanner.TryGetValue(bannerId, out var pityState))
         {
@@ -68,6 +74,7 @@ public class GachaService(
 
         if (isTutorialFixedPull)
         {
+            // Branch A — Tutorial Fixed Pull:
             // Deterministic 10-item onboarding pull using valid SeedData IDs:
             // 1 new Tier-3 Unit (Druid), 6 Tier-2 class Weapons (+stats for all 6 classes including Druid),
             // and 3 Tier-2 Trinkets (+stats).
@@ -108,13 +115,14 @@ public class GachaService(
         }
         else
         {
-            // Perform draws with hard-pity & 50/50 featured tracking
+            // Branch B — Standard Weighted Draw with hard-pity & 50/50 featured tracking
             int totalWeight = banner.Items.Sum(i => Math.Max(0, i.Weight));
             if (totalWeight <= 0)
             {
                 return (null, "Banner reward pool weights must total more than 0.");
             }
 
+            // Partition pool for pity resolution: high-tier items (featured or Tier >= 3) and featured vs. off-banner
             var highTierItems = banner.Items.Where(i => i.IsFeatured || i.RewardTier >= 3).ToList();
             if (highTierItems.Count == 0)
             {
@@ -136,6 +144,7 @@ public class GachaService(
 
                 if (pityTriggered)
                 {
+                    // Hard pity reached: guarantee featured if GuaranteedFeatured is set, otherwise 50/50
                     if (featuredItems.Count > 0)
                     {
                         if (pityState.GuaranteedFeatured || nonFeaturedHighTier.Count == 0)
@@ -143,6 +152,7 @@ public class GachaService(
                             item = DrawWeightedItem(featuredItems);
                             pityState.GuaranteedFeatured = false;
                         }
+                        //roll 50/50
                         else if (Random.Shared.Next(2) == 0)
                         {
                             item = DrawWeightedItem(featuredItems);
@@ -163,6 +173,7 @@ public class GachaService(
                 }
                 else
                 {
+                    // Normal weighted draw; hitting a rare/featured item early also resets pity and updates 50/50 state
                     item = DrawWeightedItem(banner.Items);
                     if (item.IsFeatured || item.RewardTier >= 3)
                     {
@@ -174,6 +185,7 @@ public class GachaService(
                     }
                 }
 
+                // Mutate profile in place (grants item/unit or awards duplicate compensation gems)
                 var (isDuplicate, compensationGems) = PlayerProfileService.ApplyReward(profile, item.Reward, item.RewardTier);
                 results.Add(new GachaPullResultItemDto(
                     new RewardDto(item.Reward.Type, item.Reward.DefinitionId, item.Reward.ClassId, item.Reward.Amount),
@@ -190,7 +202,7 @@ public class GachaService(
             }
         }
 
-        // Persist updated profile (gems already modified in-place by ApplyReward)
+        // Step 4: Persist updated profile (gems, inventory, pity state), pull history, and telemetry
         await profileService.UpdateAsync(profile.Id, profile);
 
         var gachaResult = new GachaResult

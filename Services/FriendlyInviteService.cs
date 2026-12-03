@@ -12,6 +12,9 @@ public class FriendlyInviteService : IFriendlyInviteService
         _inviteRepo = inviteRepo;
     }
 
+    /// <summary>
+    /// Cancels any stale pending invites between the two players and creates a new invite with a 30-second TTL.
+    /// </summary>
     public async Task<FriendlyMatchInvite> CreateInviteAsync(string senderPlayerId, string targetPlayerId)
     {
         // Cancel any stale pending invites between these players
@@ -39,6 +42,9 @@ public class FriendlyInviteService : IFriendlyInviteService
         return invite;
     }
 
+    /// <summary>
+    /// Fetches a pending invite for targetPlayerId and lazily marks it "expired" if the 30-second window has elapsed.
+    /// </summary>
     public async Task<FriendlyMatchInvite?> GetPendingInviteAsync(string inviteId, string targetPlayerId)
     {
         var invite = await _inviteRepo.GetByIdAsync(inviteId);

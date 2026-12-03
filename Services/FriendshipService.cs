@@ -176,6 +176,10 @@ public class FriendshipService : IFriendshipService
             .ToList();
     }
 
+    /// <summary>
+    /// Creates a pending friend request from senderPlayerId to targetUsernameOrId.
+    /// If the target already has a pending request to the sender, auto-accepts it as a mutual friendship.
+    /// </summary>
     public async Task<(bool Success, string Message, Friendship? Friendship)> SendFriendRequestAsync(
         string senderPlayerId, string targetUsernameOrId)
     {
@@ -228,6 +232,9 @@ public class FriendshipService : IFriendshipService
         return (true, "request_sent", friendship);
     }
 
+    /// <summary>
+    /// Transitions an incoming pending Friendship (where FriendId == playerId) to "accepted".
+    /// </summary>
     public async Task<(bool Success, Friendship? Friendship)> AcceptFriendRequestAsync(string playerId, string requestId)
     {
         var friendship = await _friendshipRepo.GetByIdAsync(requestId);
@@ -266,6 +273,11 @@ public class FriendshipService : IFriendshipService
         return true;
     }
 
+    /// <summary>
+    /// Searches non-self profiles by diacritic-normalized username or exact PlayerId,
+    /// annotating each result with relationshipStatus ("none" | "friend" | "pending_sent" | "pending_received")
+    /// and live online presence, sorted exact -> prefix -> remaining.
+    /// </summary>
     public async Task<List<SearchPlayerResultDto>> SearchPlayersAsync(string callerPlayerId, string query, int limit = 10)
     {
         if (string.IsNullOrWhiteSpace(query) || query.Trim().Length < 2)

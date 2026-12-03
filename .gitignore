@@ -7,3 +7,5 @@ appsettings.Production.json
 mobile/
 adminDashboard/
 website/
+TestResults/
+Tests/api_test_results.json

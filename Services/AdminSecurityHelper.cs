@@ -30,6 +30,8 @@ public static class AdminSecurityHelper
         "balance.manage",
         "rewards.view",
         "rewards.manage",
+        "events.view",
+        "events.manage",
         "shops.manage",
         "gacha.manage",
         "content.manage",

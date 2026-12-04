@@ -126,4 +126,29 @@ public class AdminSecurityHelperTests
         Assert.Contains("shops.manage", modPerms);
         Assert.DoesNotContain("security.roles", modPerms);
     }
+
+    [Fact]
+    [Trait("Function", "FN08")]
+    [Trait("UTCID", "UTCID11")]
+    [Trait("Type", "N")]
+    public void UTCID11_EventsPermissions_SanitizedAndScopedToAdminDefault()
+    {
+        Assert.Contains("events.view", AdminSecurityHelper.AllPermissions);
+        Assert.Contains("events.manage", AdminSecurityHelper.AllPermissions);
+
+        var sanitized = AdminSecurityHelper.SanitizePermissions(["EVENTS.VIEW", "events.manage", "invalid.perm"]);
+        Assert.Equal(["events.view", "events.manage"], sanitized);
+
+        var roles = AdminSecurityHelper.GetDefaultRoleDefinitions();
+        var adminRole = roles.First(r => r.Name == "Admin");
+        var modRole = roles.First(r => r.Name == "Moderator");
+        var techRole = roles.First(r => r.Name == "Technical Support");
+
+        Assert.Contains("events.view", adminRole.Permissions);
+        Assert.Contains("events.manage", adminRole.Permissions);
+        Assert.DoesNotContain("events.view", modRole.Permissions);
+        Assert.DoesNotContain("events.manage", modRole.Permissions);
+        Assert.DoesNotContain("events.view", techRole.Permissions);
+        Assert.DoesNotContain("events.manage", techRole.Permissions);
+    }
 }

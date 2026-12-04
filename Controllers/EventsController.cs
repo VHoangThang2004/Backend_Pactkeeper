@@ -81,7 +81,7 @@ public class EventsController : ControllerBase
     // ── Admin Endpoints (View / Re-activate / Deactivate Events) ─────────────
 
     [HttpGet("admin")]
-    [RequirePermission("rewards.view", "rewards.manage", "content.manage", "system.config", "dashboard.view")]
+    [RequirePermission("events.view", "events.manage")]
     public async Task<ActionResult<List<AdminEventConfigDto>>> GetAdminEvents()
     {
         var configs = await _eventService.GetAdminEventConfigsAsync();
@@ -89,7 +89,7 @@ public class EventsController : ControllerBase
     }
 
     [HttpPost("admin/{eventKey}/activate")]
-    [RequirePermission("rewards.manage", "content.manage", "system.config")]
+    [RequirePermission("events.manage")]
     public async Task<ActionResult<AdminEventConfigDto>> ActivateEvent(
         string eventKey,
         [FromBody] ActivateEventRequestDto? dto = null)
@@ -106,7 +106,7 @@ public class EventsController : ControllerBase
     }
 
     [HttpPost("admin/{eventKey}/deactivate")]
-    [RequirePermission("rewards.manage", "content.manage", "system.config")]
+    [RequirePermission("events.manage")]
     public async Task<ActionResult<AdminEventConfigDto>> DeactivateEvent(string eventKey)
     {
         var (success, error, config) = await _eventService.DeactivateEventAsync(eventKey);

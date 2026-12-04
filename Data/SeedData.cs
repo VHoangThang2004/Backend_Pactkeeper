@@ -265,6 +265,30 @@ public static class SeedData
                 Console.WriteLine($"[Seed] Ensured AdminRole '{def.Name}'.");
             }
         }
+
+        // Backfill new events.* permissions onto legacy 22-permission Admin role documents
+        var adminRole = existing.FirstOrDefault(r =>
+            string.Equals(r.Name, "Admin", StringComparison.OrdinalIgnoreCase));
+        if (adminRole != null)
+        {
+            var hasEventsPerms = adminRole.Permissions.Any(p =>
+                string.Equals(p, "events.view", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(p, "events.manage", StringComparison.OrdinalIgnoreCase));
+            var hasRewardsManage = adminRole.Permissions.Any(p =>
+                string.Equals(p, "rewards.manage", StringComparison.OrdinalIgnoreCase));
+
+            if (!hasEventsPerms && hasRewardsManage)
+            {
+                var updatedPerms = AdminSecurityHelper.EnforceRolePermissionBoundaries(
+                    "Admin",
+                    [.. adminRole.Permissions, "events.view", "events.manage"]);
+                var update = Builders<AdminRoleDefinition>.Update
+                    .Set(r => r.Permissions, updatedPerms)
+                    .Set(r => r.UpdatedAt, DateTime.UtcNow);
+                await col.UpdateOneAsync(r => r.Id == adminRole.Id, update);
+                Console.WriteLine("[Seed] Backfilled events.view and events.manage on Admin role.");
+            }
+        }
     }
 
     private static async Task SeedUsersAsync(IMongoDatabase database)

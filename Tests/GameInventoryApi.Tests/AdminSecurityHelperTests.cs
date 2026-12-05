@@ -151,4 +151,21 @@ public class AdminSecurityHelperTests
         Assert.DoesNotContain("events.view", techRole.Permissions);
         Assert.DoesNotContain("events.manage", techRole.Permissions);
     }
+
+    [Fact]
+    [Trait("Function", "FN08")]
+    [Trait("UTCID", "UTCID12")]
+    [Trait("Type", "N")]
+    public void UTCID12_DeprecatedPaymentsTroubleshoot_RemovedFromCatalogAndSanitizedOut()
+    {
+        Assert.DoesNotContain("payments.troubleshoot", AdminSecurityHelper.AllPermissions);
+
+        var sanitized = AdminSecurityHelper.SanitizePermissions(["payments.view", "payments.troubleshoot", "payments.manage"]);
+        Assert.Equal(["payments.view", "payments.manage"], sanitized);
+
+        foreach (var role in AdminSecurityHelper.GetDefaultRoleDefinitions())
+        {
+            Assert.DoesNotContain("payments.troubleshoot", role.Permissions);
+        }
+    }
 }

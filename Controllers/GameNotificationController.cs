@@ -11,9 +11,12 @@ namespace GameInventoryApi.Controllers;
 [ApiController]
 [Route("api/game-notification")]
 [Authorize]
-public class GameNotificationController(IGameNotificationService gameNotificationService) : ControllerBase
+public class GameNotificationController(
+    IGameNotificationService gameNotificationService,
+    IRolePermissionCache permissionCache) : ControllerBase
 {
     private readonly IGameNotificationService _gameNotificationService = gameNotificationService;
+    private readonly IRolePermissionCache _permissionCache = permissionCache;
 
     private string? GetPlayerId() =>
         User.FindFirst("PlayerId")?.Value
@@ -70,11 +73,24 @@ public class GameNotificationController(IGameNotificationService gameNotificatio
         return Ok();
     }
 
-    // POST /api/game-notification (Admin broadcast or target send)
+    // POST /api/game-notification (Admin broadcast or targeted player moderation warning)
     [HttpPost]
-    [RequirePermission("players.ban", "players.view", "treasury.adjust")]
+    [RequirePermission("players.ban", "treasury.adjust")]
     public async Task<ActionResult<GameNotificationDto>> CreateNotification([FromBody] CreateGameNotificationRequestDto dto)
     {
+        // Global broadcast (no specific PlayerId) requires both moderation and player-edit permissions
+        if (string.IsNullOrWhiteSpace(dto.PlayerId))
+        {
+            var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value
+                ?? User.FindFirst("sub")?.Value;
+            var roleClaim = User.FindFirst(ClaimTypes.Role)?.Value;
+            var perms = await _permissionCache.GetEffectivePermissionsAsync(userId, roleClaim);
+            if (!perms.Contains("players.ban") || !perms.Contains("treasury.adjust"))
+            {
+                return Forbid();
+            }
+        }
+
         var notif = await _gameNotificationService.CreateGameNotificationAsync(
             dto.PlayerId,
             dto.Type,

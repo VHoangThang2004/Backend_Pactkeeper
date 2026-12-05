@@ -218,78 +218,6 @@ public class PaymentController(
         return Ok(result);
     }
 
-    // GET /api/payment/technical/issues — non-financial PayOS diagnostic order queue for Technical Support & Admin
-    // Intentionally omits VND Amount to keep business revenue separate from technical troubleshooting.
-    [HttpGet("technical/issues")]
-    [RequirePermission("payments.troubleshoot", "payments.view")]
-    public async Task<ActionResult<List<TechnicalPaymentOrderDto>>> GetTechnicalPaymentIssues(
-        [FromQuery] string? status = null,
-        [FromQuery] string? search = null,
-        [FromQuery] int limit = 150)
-    {
-        var orders = await orderService.GetAllOrdersAsync();
-        var now = DateTime.UtcNow;
-
-        IEnumerable<PurchaseOrder> filtered = orders.OrderByDescending(o => o.CreatedAt);
-        var normalizedStatus = (status ?? "ALL").Trim().ToUpperInvariant();
-
-        if (normalizedStatus == "ISSUES")
-        {
-            filtered = filtered.Where(o => o.Status != PurchaseOrderStatus.Confirmed);
-        }
-        else if (normalizedStatus == "PENDING")
-        {
-            filtered = filtered.Where(o => o.Status == PurchaseOrderStatus.Pending);
-        }
-        else if (normalizedStatus == "CANCELLED")
-        {
-            filtered = filtered.Where(o => o.Status == PurchaseOrderStatus.Cancelled);
-        }
-        else if (normalizedStatus == "PAID")
-        {
-            filtered = filtered.Where(o => o.Status == PurchaseOrderStatus.Confirmed);
-        }
-
-        if (!string.IsNullOrWhiteSpace(search))
-        {
-            var q = search.Trim();
-            filtered = filtered.Where(o =>
-                o.OrderCode.ToString().Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                (o.PlayerId?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                (o.TopUpPackId?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false));
-        }
-
-        var take = limit <= 0 ? 500 : Math.Clamp(limit, 1, 500);
-
-        var result = filtered
-            .Take(take)
-            .Select(o =>
-            {
-                var ageMinutes = Math.Max(0, Math.Round((now - o.CreatedAt).TotalMinutes, 1));
-                var isExpiredWindow = o.Status == PurchaseOrderStatus.Pending && ageMinutes > 15;
-                var statusText = o.Status == PurchaseOrderStatus.Confirmed
-                    ? "PAID"
-                    : (o.Status == PurchaseOrderStatus.Cancelled ? "CANCELLED" : "PENDING");
-
-                return new TechnicalPaymentOrderDto(
-                    OrderCode: o.OrderCode,
-                    GemsAmount: o.GemsAmount,
-                    Status: statusText,
-                    CreatedAt: o.CreatedAt,
-                    ConfirmedAt: o.ConfirmedAt,
-                    PlayerId: o.PlayerId,
-                    TopUpPackId: o.TopUpPackId,
-                    Id: o.Id,
-                    AgeMinutes: ageMinutes,
-                    IsExpiredWindow: isExpiredWindow,
-                    HasCheckoutUrl: !string.IsNullOrWhiteSpace(o.CheckoutUrl)
-                );
-            })
-            .ToList();
-
-        return Ok(result);
-    }
-
     // POST /api/payment/cancel-order/{orderCode} — Cancel a pending order immediately
     [HttpPost("cancel-order/{orderCode}")]
     public async Task<IActionResult> CancelOrder(long orderCode)
@@ -302,9 +230,7 @@ public class PaymentController(
             ?? User.FindFirst("sub")?.Value;
         var roleClaim = User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
         var perms = await permissionCache.GetEffectivePermissionsAsync(userId, roleClaim);
-        var isPrivilegedStaff = perms.Contains("payments.view")
-            || perms.Contains("payments.manage")
-            || perms.Contains("payments.troubleshoot");
+        var isPrivilegedStaff = perms.Contains("payments.manage");
 
         if (!isPrivilegedStaff && order.PlayerId != playerId)
         {
@@ -340,6 +266,25 @@ public class PaymentController(
     [AllowAnonymous]
     public async Task<IActionResult> SyncOrder(long orderCode, [FromQuery] string? status)
     {
+        // If invoked by an authenticated Admin Portal staff member, enforce payments.manage
+        // so view-only staff (payments.view) cannot reconcile/mutate orders.
+        if (User.Identity?.IsAuthenticated == true)
+        {
+            var roleClaim = User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value;
+            var normalizedRole = AdminSecurityHelper.NormalizeRoleName(roleClaim);
+            if (!string.Equals(normalizedRole, "Player", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(normalizedRole, "Server", StringComparison.OrdinalIgnoreCase))
+            {
+                var userId = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+                    ?? User.FindFirst("sub")?.Value;
+                var perms = await permissionCache.GetEffectivePermissionsAsync(userId, roleClaim);
+                if (!perms.Contains("payments.manage"))
+                {
+                    return Forbid();
+                }
+            }
+        }
+
         var order = await orderService.GetByOrderCodeAsync(orderCode);
         if (order == null) return NotFound(new { message = "Order not found." });
 
@@ -590,17 +535,4 @@ public record TransactionHistoryDto(
     string TopUpPackId,
     string Id,
     string? CheckoutUrl = null
-);
-public record TechnicalPaymentOrderDto(
-    long OrderCode,
-    int GemsAmount,
-    string Status,
-    DateTime CreatedAt,
-    DateTime? ConfirmedAt,
-    string PlayerId,
-    string TopUpPackId,
-    string Id,
-    double AgeMinutes,
-    bool IsExpiredWindow,
-    bool HasCheckoutUrl
 );

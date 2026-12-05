@@ -289,6 +289,22 @@ public static class SeedData
                 Console.WriteLine("[Seed] Backfilled events.view and events.manage on Admin role.");
             }
         }
+
+        // Strip deprecated/unknown permission keys (e.g. removed payments.troubleshoot) from existing roles
+        foreach (var role in existing)
+        {
+            var cleaned = AdminSecurityHelper.EnforceRolePermissionBoundaries(role.Name, role.Permissions);
+            var hasDeprecated = role.Permissions.Any(p =>
+                !AdminSecurityHelper.AllPermissions.Contains(p, StringComparer.OrdinalIgnoreCase));
+            if (hasDeprecated)
+            {
+                var update = Builders<AdminRoleDefinition>.Update
+                    .Set(r => r.Permissions, cleaned)
+                    .Set(r => r.UpdatedAt, DateTime.UtcNow);
+                await col.UpdateOneAsync(r => r.Id == role.Id, update);
+                Console.WriteLine($"[Seed] Removed deprecated permissions from AdminRole '{role.Name}'.");
+            }
+        }
     }
 
     private static async Task SeedUsersAsync(IMongoDatabase database)

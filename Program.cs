@@ -69,6 +69,9 @@ builder.Services.AddScoped<IMongoRepository<MatchHistory>>(sp =>
 builder.Services.AddScoped<IMongoRepository<MatchUnitTelemetry>>(sp =>
     new MongoRepository<MatchUnitTelemetry>(sp.GetRequiredService<IMongoDatabase>(), "MatchUnitTelemetry"));
 
+builder.Services.AddScoped<IMongoRepository<BalanceVersionSnapshot>>(sp =>
+    new MongoRepository<BalanceVersionSnapshot>(sp.GetRequiredService<IMongoDatabase>(), "BalanceVersionSnapshots"));
+
 builder.Services.AddScoped<IMongoRepository<GameVersionConfig>>(sp =>
     new MongoRepository<GameVersionConfig>(sp.GetRequiredService<IMongoDatabase>(), "GameVersionConfigs"));
 
@@ -332,6 +335,22 @@ using (var scope = app.Services.CreateScope())
 {
     var database = scope.ServiceProvider.GetRequiredService<IMongoDatabase>();
     await SeedData.InitializeAsync(database);
+
+    // On first startup with empty BalanceVersionSnapshots, auto-backfill closed official release windows (0.901 -> 0.911)
+    try
+    {
+        var snapCol = database.GetCollection<BalanceVersionSnapshot>("BalanceVersionSnapshots");
+        if (await snapCol.CountDocumentsAsync(_ => true) == 0)
+        {
+            var analyticsSvc = scope.ServiceProvider.GetRequiredService<IBalanceAnalyticsService>();
+            var created = await analyticsSvc.BackfillOfficialVersionSnapshotsAsync("Seed");
+            Console.WriteLine($"[Seed] Backfilled {created.Count} official version balance snapshots.");
+        }
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[Seed] Warning: Failed to backfill balance snapshots: {ex.Message}");
+    }
 }
 
 

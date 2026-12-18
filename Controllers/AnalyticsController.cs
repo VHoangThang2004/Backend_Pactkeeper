@@ -22,7 +22,7 @@ public class AnalyticsController : ControllerBase
     /// GET /api/analytics/balance
     /// Calculates Total Matches, Pick Count, Pick Rate, Win Rate, Survival Rate, Avg Damage
     /// grouped by UnitUId, WeaponId, TrinketId, and SkillId.
-    /// Filterable by patchVersion, mode, and fromDate / toDate.
+    /// Filterable by patchVersion, mode, fromDate / toDate, and sinceLastUpdate (anchors from active version baseline).
     /// </summary>
     [HttpGet("balance")]
     [RequirePermission("balance.view", "balance.manage")]
@@ -30,18 +30,131 @@ public class AnalyticsController : ControllerBase
         [FromQuery] string? patchVersion,
         [FromQuery] string? mode,
         [FromQuery] DateTime? fromDate,
-        [FromQuery] DateTime? toDate)
+        [FromQuery] DateTime? toDate,
+        [FromQuery] bool sinceLastUpdate = false)
     {
         var filter = new BalanceAnalyticsFilterDto
         {
             PatchVersion = patchVersion,
             Mode = mode,
             FromDate = fromDate,
-            ToDate = toDate
+            ToDate = toDate,
+            SinceLastUpdate = sinceLastUpdate
         };
 
         var result = await _analyticsService.GetBalanceMetricsAsync(filter);
         return Ok(result);
+    }
+
+    /// <summary>
+    /// GET /api/analytics/balance/snapshots
+    /// Lists saved per-version balance snapshots ordered newest first.
+    /// </summary>
+    [HttpGet("balance/snapshots")]
+    [RequirePermission("balance.view", "balance.manage")]
+    public async Task<ActionResult<List<BalanceSnapshotSummaryDto>>> GetBalanceSnapshots(
+        [FromQuery] string? patchVersion = null)
+    {
+        var snapshots = await _analyticsService.GetSnapshotsAsync(patchVersion);
+        return Ok(snapshots);
+    }
+
+    /// <summary>
+    /// GET /api/analytics/balance/snapshots/{id}
+    /// Retrieves full saved balance snapshot metrics by ID.
+    /// </summary>
+    [HttpGet("balance/snapshots/{id}")]
+    [RequirePermission("balance.view", "balance.manage")]
+    public async Task<ActionResult<BalanceSnapshotDetailDto>> GetBalanceSnapshotById(string id)
+    {
+        var snapshot = await _analyticsService.GetSnapshotByIdAsync(id);
+        if (snapshot == null)
+        {
+            return NotFound(new { message = "balance_snapshot_not_found" });
+        }
+        return Ok(snapshot);
+    }
+
+    /// <summary>
+    /// POST /api/analytics/balance/snapshots
+    /// Captures a persistent balance snapshot for a version/time window and optionally resets the post-update baseline.
+    /// </summary>
+    [HttpPost("balance/snapshots")]
+    [RequirePermission("balance.manage")]
+    public async Task<ActionResult<BalanceSnapshotDetailDto>> CreateBalanceSnapshot(
+        [FromBody] CreateBalanceSnapshotDto dto)
+    {
+        var adminUsername = User.Identity?.Name
+            ?? User.FindFirst(System.Security.Claims.ClaimTypes.Name)?.Value
+            ?? User.FindFirst("unique_name")?.Value
+            ?? "Admin";
+
+        var created = await _analyticsService.CreateSnapshotAsync(dto ?? new CreateBalanceSnapshotDto(), adminUsername);
+        return Ok(created);
+    }
+
+    /// <summary>
+    /// POST /api/analytics/balance/snapshots/backfill
+    /// Backfills per-version balance snapshots across all closed official release windows (idempotent).
+    /// </summary>
+    [HttpPost("balance/snapshots/backfill")]
+    [RequirePermission("balance.manage")]
+    public async Task<ActionResult<List<BalanceSnapshotSummaryDto>>> BackfillBalanceSnapshots()
+    {
+        var adminUsername = User.Identity?.Name
+            ?? User.FindFirst(System.Security.Claims.ClaimTypes.Name)?.Value
+            ?? User.FindFirst("unique_name")?.Value
+            ?? "Admin";
+
+        var snapshots = await _analyticsService.BackfillOfficialVersionSnapshotsAsync(adminUsername);
+        return Ok(snapshots);
+    }
+
+    /// <summary>
+    /// DELETE /api/analytics/balance/snapshots/{id}
+    /// Deletes a saved balance snapshot.
+    /// </summary>
+    [HttpDelete("balance/snapshots/{id}")]
+    [RequirePermission("balance.manage")]
+    public async Task<IActionResult> DeleteBalanceSnapshot(string id)
+    {
+        var adminUsername = User.Identity?.Name
+            ?? User.FindFirst(System.Security.Claims.ClaimTypes.Name)?.Value
+            ?? User.FindFirst("unique_name")?.Value
+            ?? "Admin";
+
+        var deleted = await _analyticsService.DeleteSnapshotAsync(id, adminUsername);
+        if (!deleted)
+        {
+            return NotFound(new { message = "balance_snapshot_not_found" });
+        }
+        return Ok(new { deleted = true, id });
+    }
+
+    /// <summary>
+    /// GET /api/analytics/balance/compare
+    /// Compares a base version snapshot against another snapshot or live post-update metrics of the active version.
+    /// </summary>
+    [HttpGet("balance/compare")]
+    [RequirePermission("balance.view", "balance.manage")]
+    public async Task<ActionResult<BalanceComparisonResponseDto>> CompareBalanceVersions(
+        [FromQuery] string baseSnapshotId,
+        [FromQuery] string? targetSnapshotId = null,
+        [FromQuery] bool targetLive = false,
+        [FromQuery] string? mode = null)
+    {
+        if (string.IsNullOrWhiteSpace(baseSnapshotId))
+        {
+            return BadRequest(new { message = "base_snapshot_id_required" });
+        }
+
+        var comparison = await _analyticsService.CompareAsync(baseSnapshotId, targetSnapshotId, targetLive, mode);
+        if (comparison == null)
+        {
+            return NotFound(new { message = "comparison_snapshot_not_found" });
+        }
+
+        return Ok(comparison);
     }
 
     /// <summary>

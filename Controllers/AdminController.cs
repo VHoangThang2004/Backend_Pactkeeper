@@ -82,10 +82,13 @@ public class AdminController : ControllerBase
     /// <summary>
     /// PUT /api/admin/game-version
     /// Updates live game version, minimum supported version, download link, and patch notes.
+    /// Optionally auto-archives a BalanceVersionSnapshot for the closing version and starts a new Flow 5 baseline window.
     /// </summary>
     [HttpPut("game-version")]
     [RequirePermission("balance.manage", "system.config")]
-    public async Task<ActionResult<GameVersionDto>> UpdateGameVersion([FromBody] UpdateGameVersionDto dto)
+    public async Task<ActionResult<GameVersionDto>> UpdateGameVersion(
+        [FromBody] UpdateGameVersionDto dto,
+        [FromServices] IBalanceAnalyticsService analyticsService)
     {
         if (string.IsNullOrWhiteSpace(dto.LatestVersion) || string.IsNullOrWhiteSpace(dto.MinSupportedVersion))
         {
@@ -97,7 +100,40 @@ public class AdminController : ControllerBase
             ?? User.FindFirst("unique_name")?.Value
             ?? "Admin";
 
+        var previousVersion = await _gameVersionService.GetVersionConfigAsync();
+        BalanceSnapshotDetailDto? archivedSnapshot = null;
+
+        if (dto.SnapshotPreviousVersion && !string.IsNullOrWhiteSpace(previousVersion?.LatestVersion))
+        {
+            var prevVer = previousVersion.LatestVersion.Trim();
+            var nextVer = dto.LatestVersion.Trim();
+            var windowStart = previousVersion.BalanceWindowStartUtc != default
+                ? previousVersion.BalanceWindowStartUtc
+                : previousVersion.UpdatedAt;
+
+            archivedSnapshot = await analyticsService.CreateSnapshotAsync(new CreateBalanceSnapshotDto
+            {
+                PatchVersion = prevVer,
+                Label = string.Equals(prevVer, nextVer, StringComparison.OrdinalIgnoreCase)
+                    ? $"v{prevVer} Archive (Before Re-publish)"
+                    : $"v{prevVer} Final (Before v{nextVer})",
+                Mode = "ALL",
+                FromDate = windowStart != default ? windowStart : null,
+                ToDate = DateTime.UtcNow,
+                SinceLastUpdate = false,
+                ResetBalanceBaseline = false,
+                TriggerType = "AUTO_ON_VERSION_PUBLISH",
+                PatchNotes = previousVersion.PatchNotes
+            }, adminUsername);
+        }
+
         var updated = await _gameVersionService.UpdateVersionConfigAsync(dto, adminUsername);
+        if (archivedSnapshot != null)
+        {
+            updated.ArchivedSnapshotId = archivedSnapshot.Id;
+            updated.ArchivedPatchVersion = archivedSnapshot.PatchVersion;
+        }
+
         return Ok(updated);
     }
 }

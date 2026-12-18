@@ -1,3 +1,4 @@
+using GameInventoryApi.Data;
 using GameInventoryApi.DTOs;
 using GameInventoryApi.Models;
 using GameInventoryApi.Repositories;
@@ -24,27 +25,24 @@ public class GameVersionService : IGameVersionService
 
         if (config == null)
         {
-            // Seed a default config if none exists yet
+            var officialHistory = OfficialGameVersions.CreateDefaultHistory();
+            var latestOfficial = officialHistory.Last();
             config = new GameVersionConfig
             {
-                LatestVersion = "1.0.0",
-                MinSupportedVersion = "1.0.0",
-                DownloadUrl = string.Empty,
-                PatchNotes = "Initial release.",
-                UpdatedAt = DateTime.UtcNow,
-                UpdatedBy = "System"
+                LatestVersion = latestOfficial.Version,
+                MinSupportedVersion = OfficialGameVersions.DefaultMinSupportedVersion,
+                DownloadUrl = latestOfficial.DownloadUrl,
+                PatchNotes = latestOfficial.PatchNotes,
+                UpdatedAt = latestOfficial.ReleasedAtUtc,
+                BalanceWindowStartUtc = latestOfficial.ReleasedAtUtc,
+                BalanceBaselineNote = $"Version {latestOfficial.Version} released (17/12/2026)",
+                UpdatedBy = "System",
+                ReleaseHistory = officialHistory
             };
             await _versionRepo.CreateAsync(config);
         }
 
-        return new GameVersionDto
-        {
-            LatestVersion = config.LatestVersion,
-            MinSupportedVersion = config.MinSupportedVersion,
-            DownloadUrl = config.DownloadUrl,
-            PatchNotes = config.PatchNotes,
-            UpdatedAt = config.UpdatedAt
-        };
+        return ToDto(config);
     }
 
     public async Task<GameVersionDto> UpdateVersionConfigAsync(UpdateGameVersionDto dto, string? adminUsername)
@@ -54,44 +52,158 @@ public class GameVersionService : IGameVersionService
 
         var now = DateTime.UtcNow;
         string actor = string.IsNullOrWhiteSpace(adminUsername) ? "Admin" : adminUsername;
+        string nextVersion = dto.LatestVersion.Trim();
+        string minSupported = dto.MinSupportedVersion.Trim();
+        string downloadUrl = dto.DownloadUrl ?? string.Empty;
+        string patchNotes = dto.PatchNotes ?? string.Empty;
 
         if (config == null)
         {
+            var history = OfficialGameVersions.CreateDefaultHistory();
+            UpsertReleaseEntry(history, nextVersion, downloadUrl, patchNotes, now);
             config = new GameVersionConfig
             {
-                LatestVersion = dto.LatestVersion,
-                MinSupportedVersion = dto.MinSupportedVersion,
-                DownloadUrl = dto.DownloadUrl ?? string.Empty,
-                PatchNotes = dto.PatchNotes ?? string.Empty,
+                LatestVersion = nextVersion,
+                MinSupportedVersion = minSupported,
+                DownloadUrl = downloadUrl,
+                PatchNotes = patchNotes,
                 UpdatedAt = now,
-                UpdatedBy = actor
+                BalanceWindowStartUtc = now,
+                BalanceBaselineNote = $"Version {nextVersion} published",
+                UpdatedBy = actor,
+                ReleaseHistory = OfficialGameVersions.NormalizeHistoryWindows(history)
             };
             await _versionRepo.CreateAsync(config);
         }
         else
         {
-            config.LatestVersion = dto.LatestVersion;
-            config.MinSupportedVersion = dto.MinSupportedVersion;
-            config.DownloadUrl = dto.DownloadUrl ?? string.Empty;
-            config.PatchNotes = dto.PatchNotes ?? string.Empty;
+            var history = config.ReleaseHistory != null && config.ReleaseHistory.Count > 0
+                ? new List<GameVersionReleaseEntry>(config.ReleaseHistory)
+                : OfficialGameVersions.CreateDefaultHistory();
+
+            UpsertReleaseEntry(history, nextVersion, downloadUrl, patchNotes, now);
+
+            config.LatestVersion = nextVersion;
+            config.MinSupportedVersion = minSupported;
+            config.DownloadUrl = downloadUrl;
+            config.PatchNotes = patchNotes;
             config.UpdatedAt = now;
+            config.BalanceWindowStartUtc = now;
+            config.BalanceBaselineNote = $"Version {nextVersion} published";
             config.UpdatedBy = actor;
+            config.ReleaseHistory = OfficialGameVersions.NormalizeHistoryWindows(history);
             await _versionRepo.UpdateAsync(config.Id, config);
         }
 
-        // Record AdminAuditLog
         await AdminSecurityHelper.TryRecordAuditAsync(_auditRepo, new AdminAuditLog
         {
             Category = "Deployment",
             Action = "UpdateGameVersion",
             TargetId = config.Id,
             TargetType = "GameVersionConfig",
-            TargetLabel = $"v{dto.LatestVersion}",
+            TargetLabel = $"v{config.LatestVersion}",
             ActorUsername = actor,
             ActorRole = "Admin",
-            Rationale = $"Updated GameVersion to {dto.LatestVersion} (Min: {dto.MinSupportedVersion}, Download: {dto.DownloadUrl})",
+            Rationale = $"Updated GameVersion to {config.LatestVersion} (Min: {config.MinSupportedVersion}, New Flow 5 Baseline: {now:O})",
             Timestamp = now
         });
+
+        return ToDto(config);
+    }
+
+    public async Task<GameVersionDto> ResetBalanceWindowBaselineAsync(string? note, string? adminUsername)
+    {
+        var all = await _versionRepo.GetAllAsync();
+        var config = all.FirstOrDefault();
+
+        var now = DateTime.UtcNow;
+        string actor = string.IsNullOrWhiteSpace(adminUsername) ? "Admin" : adminUsername;
+        string cleanNote = string.IsNullOrWhiteSpace(note)
+            ? "Manual DB hotfix balance baseline reset"
+            : note.Trim();
+
+        if (config == null)
+        {
+            var officialHistory = OfficialGameVersions.CreateDefaultHistory();
+            var latestOfficial = officialHistory.Last();
+            config = new GameVersionConfig
+            {
+                LatestVersion = latestOfficial.Version,
+                MinSupportedVersion = OfficialGameVersions.DefaultMinSupportedVersion,
+                DownloadUrl = latestOfficial.DownloadUrl,
+                PatchNotes = latestOfficial.PatchNotes,
+                UpdatedAt = latestOfficial.ReleasedAtUtc,
+                BalanceWindowStartUtc = now,
+                BalanceBaselineNote = cleanNote,
+                UpdatedBy = actor,
+                ReleaseHistory = officialHistory
+            };
+            await _versionRepo.CreateAsync(config);
+        }
+        else
+        {
+            config.BalanceWindowStartUtc = now;
+            config.BalanceBaselineNote = cleanNote;
+            config.UpdatedBy = actor;
+            await _versionRepo.UpdateAsync(config.Id, config);
+        }
+
+        await AdminSecurityHelper.TryRecordAuditAsync(_auditRepo, new AdminAuditLog
+        {
+            Category = "Balance",
+            Action = "ResetBalanceBaseline",
+            TargetId = config.Id,
+            TargetType = "GameVersionConfig",
+            TargetLabel = $"v{config.LatestVersion} Baseline",
+            ActorUsername = actor,
+            ActorRole = "Admin",
+            Rationale = cleanNote,
+            Timestamp = now
+        });
+
+        return ToDto(config);
+    }
+
+    private static void UpsertReleaseEntry(
+        List<GameVersionReleaseEntry> history,
+        string version,
+        string downloadUrl,
+        string patchNotes,
+        DateTime now)
+    {
+        var existing = history.FirstOrDefault(e =>
+            string.Equals(e.Version?.Trim(), version, StringComparison.OrdinalIgnoreCase));
+
+        if (existing != null)
+        {
+            existing.DownloadUrl = downloadUrl;
+            if (!string.IsNullOrWhiteSpace(patchNotes))
+            {
+                existing.PatchNotes = patchNotes;
+            }
+            existing.ReleasedAtUtc = now;
+            existing.EndedAtUtc = null;
+        }
+        else
+        {
+            history.Add(new GameVersionReleaseEntry
+            {
+                Version = version,
+                FileName = $"Demo {version}.zip",
+                FileSizeLabel = string.Empty,
+                DownloadUrl = downloadUrl,
+                ReleasedAtUtc = now,
+                EndedAtUtc = null,
+                PatchNotes = patchNotes
+            });
+        }
+    }
+
+    private static GameVersionDto ToDto(GameVersionConfig config)
+    {
+        var orderedHistory = (config.ReleaseHistory ?? [])
+            .OrderByDescending(e => e.ReleasedAtUtc)
+            .ToList();
 
         return new GameVersionDto
         {
@@ -99,7 +211,10 @@ public class GameVersionService : IGameVersionService
             MinSupportedVersion = config.MinSupportedVersion,
             DownloadUrl = config.DownloadUrl,
             PatchNotes = config.PatchNotes,
-            UpdatedAt = config.UpdatedAt
+            UpdatedAt = config.UpdatedAt,
+            BalanceWindowStartUtc = config.BalanceWindowStartUtc ?? config.UpdatedAt,
+            BalanceBaselineNote = config.BalanceBaselineNote,
+            ReleaseHistory = orderedHistory
         };
     }
 }

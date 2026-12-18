@@ -21,21 +21,102 @@ public static class SeedData
     private static async Task SeedGameVersionConfigAsync(IMongoDatabase database)
     {
         var col = database.GetCollection<GameVersionConfig>("GameVersionConfigs");
-        if (await col.CountDocumentsAsync(_ => true) > 0)
+        var officialHistory = OfficialGameVersions.CreateDefaultHistory();
+        var latestOfficial = officialHistory.Last();
+
+        var existing = await col.Find(_ => true).FirstOrDefaultAsync();
+        if (existing == null)
         {
+            await col.InsertOneAsync(new GameVersionConfig
+            {
+                LatestVersion = latestOfficial.Version,
+                MinSupportedVersion = OfficialGameVersions.DefaultMinSupportedVersion,
+                DownloadUrl = latestOfficial.DownloadUrl,
+                PatchNotes = latestOfficial.PatchNotes,
+                UpdatedAt = latestOfficial.ReleasedAtUtc,
+                BalanceWindowStartUtc = latestOfficial.ReleasedAtUtc,
+                BalanceBaselineNote = $"Version {latestOfficial.Version} released (17/12/2026)",
+                UpdatedBy = "Seed",
+                ReleaseHistory = officialHistory
+            });
+            Console.WriteLine($"[Seed] GameVersionConfig initialized to v{latestOfficial.Version} with {officialHistory.Count} official releases.");
             return;
         }
 
-        await col.InsertOneAsync(new GameVersionConfig
+        // Merge official historical release timeline without losing any newer custom releases
+        bool changed = false;
+        var mergedMap = new Dictionary<string, GameVersionReleaseEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in officialHistory)
         {
-            LatestVersion = "1.0.0",
-            MinSupportedVersion = "1.0.0",
-            DownloadUrl = "https://srpg-backend.duckdns.org/downloads/SRPG_Client.zip",
-            PatchNotes = "Initial release.",
-            UpdatedAt = DateTime.UtcNow,
-            UpdatedBy = "Seed"
-        });
-        Console.WriteLine("[Seed] GameVersionConfig initialized.");
+            mergedMap[item.Version] = item;
+        }
+        if (existing.ReleaseHistory != null)
+        {
+            foreach (var item in existing.ReleaseHistory)
+            {
+                if (item != null && !string.IsNullOrWhiteSpace(item.Version) && !mergedMap.ContainsKey(item.Version.Trim()))
+                {
+                    mergedMap[item.Version.Trim()] = item;
+                }
+            }
+        }
+
+        var normalizedHistory = OfficialGameVersions.NormalizeHistoryWindows(mergedMap.Values);
+        if (existing.ReleaseHistory == null || existing.ReleaseHistory.Count != normalizedHistory.Count)
+        {
+            existing.ReleaseHistory = normalizedHistory;
+            changed = true;
+        }
+        else
+        {
+            // Ensure official dates and download URLs are accurately synced
+            for (int i = 0; i < normalizedHistory.Count; i++)
+            {
+                var cur = existing.ReleaseHistory[i];
+                var nxt = normalizedHistory[i];
+                if (!string.Equals(cur.Version, nxt.Version, StringComparison.OrdinalIgnoreCase) ||
+                    cur.ReleasedAtUtc != nxt.ReleasedAtUtc ||
+                    cur.EndedAtUtc != nxt.EndedAtUtc ||
+                    !string.Equals(cur.DownloadUrl, nxt.DownloadUrl, StringComparison.Ordinal))
+                {
+                    existing.ReleaseHistory = normalizedHistory;
+                    changed = true;
+                    break;
+                }
+            }
+        }
+
+        // Upgrade stale pre-0.912 version or unedited default seed "1.0.0" to official latest 0.912
+        bool isStaleDefaultSeed = string.Equals(existing.LatestVersion?.Trim(), "1.0.0", StringComparison.OrdinalIgnoreCase)
+            && (string.Equals(existing.UpdatedBy, "Seed", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(existing.UpdatedBy, "System", StringComparison.OrdinalIgnoreCase));
+
+        if (isStaleDefaultSeed || OfficialGameVersions.IsKnownPreLatestVersion(existing.LatestVersion))
+        {
+            existing.LatestVersion = latestOfficial.Version;
+            existing.DownloadUrl = latestOfficial.DownloadUrl;
+            if (string.IsNullOrWhiteSpace(existing.PatchNotes) || existing.PatchNotes == "Initial release.")
+            {
+                existing.PatchNotes = latestOfficial.PatchNotes;
+            }
+            existing.UpdatedAt = latestOfficial.ReleasedAtUtc;
+            existing.BalanceWindowStartUtc = latestOfficial.ReleasedAtUtc;
+            existing.BalanceBaselineNote = $"Version {latestOfficial.Version} released (17/12/2026)";
+            changed = true;
+        }
+        else if (!existing.BalanceWindowStartUtc.HasValue)
+        {
+            var activeEntry = normalizedHistory.FirstOrDefault(e =>
+                string.Equals(e.Version, existing.LatestVersion?.Trim(), StringComparison.OrdinalIgnoreCase));
+            existing.BalanceWindowStartUtc = activeEntry?.ReleasedAtUtc ?? existing.UpdatedAt;
+            changed = true;
+        }
+
+        if (changed)
+        {
+            await col.ReplaceOneAsync(c => c.Id == existing.Id, existing);
+            Console.WriteLine($"[Seed] GameVersionConfig synchronized (Latest: v{existing.LatestVersion}, Releases: {existing.ReleaseHistory.Count}).");
+        }
     }
 
     private static async Task SeedChapterConfigsAsync(IMongoDatabase database)

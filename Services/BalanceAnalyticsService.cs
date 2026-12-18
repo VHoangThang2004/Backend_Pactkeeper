@@ -16,6 +16,8 @@ public class BalanceAnalyticsService : IBalanceAnalyticsService
     private readonly IWeaponDefinitionService _weaponService;
     private readonly ITrinketDefinitionService _trinketService;
     private readonly ISkillDefinitionService _skillService;
+    private readonly IMongoRepository<BalanceVersionSnapshot>? _snapshotRepo;
+    private readonly IMongoRepository<AdminAuditLog>? _auditRepo;
 
     public BalanceAnalyticsService(
         IMongoRepository<MatchUnitTelemetry> telemetryRepo,
@@ -24,7 +26,9 @@ public class BalanceAnalyticsService : IBalanceAnalyticsService
         IUnitDefinitionService unitService,
         IWeaponDefinitionService weaponService,
         ITrinketDefinitionService trinketService,
-        ISkillDefinitionService skillService)
+        ISkillDefinitionService skillService,
+        IMongoRepository<BalanceVersionSnapshot>? snapshotRepo = null,
+        IMongoRepository<AdminAuditLog>? auditRepo = null)
     {
         _telemetryRepo = telemetryRepo;
         _historyService = historyService;
@@ -33,6 +37,8 @@ public class BalanceAnalyticsService : IBalanceAnalyticsService
         _weaponService = weaponService;
         _trinketService = trinketService;
         _skillService = skillService;
+        _snapshotRepo = snapshotRepo;
+        _auditRepo = auditRepo;
     }
 
     public async Task<MatchUnitTelemetry> RecordTelemetryAsync(MatchUnitTelemetry telemetry)
@@ -51,6 +57,45 @@ public class BalanceAnalyticsService : IBalanceAnalyticsService
         string currentPatch = string.IsNullOrWhiteSpace(versionConfig?.LatestVersion)
             ? "1.0.0"
             : versionConfig.LatestVersion.Trim();
+
+        DateTime? activeUpdatedAt = versionConfig != null && versionConfig.UpdatedAt != default
+            ? versionConfig.UpdatedAt
+            : null;
+        DateTime? activeWindowStartUtc = versionConfig != null && versionConfig.BalanceWindowStartUtc != default
+            ? versionConfig.BalanceWindowStartUtc
+            : activeUpdatedAt;
+
+        var releaseTimelineAsc = (versionConfig?.ReleaseHistory ?? [])
+            .Where(r => r != null && !string.IsNullOrWhiteSpace(r.Version))
+            .OrderBy(r => r.ReleasedAtUtc)
+            .ToList();
+
+        string? requestedPatch = string.IsNullOrWhiteSpace(filter.PatchVersion) ? null : filter.PatchVersion.Trim();
+        var requestedRelease = requestedPatch != null
+            ? releaseTimelineAsc.FirstOrDefault(r =>
+                string.Equals(r.Version.Trim(), requestedPatch, StringComparison.OrdinalIgnoreCase))
+            : null;
+
+        // Resolve effective time window
+        DateTime? effectiveFromDate = filter.FromDate;
+        DateTime? effectiveToDate = filter.ToDate;
+        string windowScope = "ALL_TIME";
+
+        if (filter.SinceLastUpdate && !effectiveFromDate.HasValue && activeWindowStartUtc.HasValue)
+        {
+            effectiveFromDate = activeWindowStartUtc.Value;
+            windowScope = "SINCE_LAST_UPDATE";
+        }
+        else if (effectiveFromDate.HasValue || effectiveToDate.HasValue)
+        {
+            windowScope = filter.SinceLastUpdate ? "SINCE_LAST_UPDATE" : "CUSTOM_RANGE";
+        }
+        else if (requestedRelease != null)
+        {
+            effectiveFromDate = requestedRelease.ReleasedAtUtc;
+            effectiveToDate = requestedRelease.EndedAtUtc;
+            windowScope = "VERSION_WINDOW";
+        }
 
         // Pre-fetch definition metadata for human-readable labels and SkillId -> EquipmentId mapping
         var allUnits = await _unitService.GetAllAsync();
@@ -82,8 +127,28 @@ public class BalanceAnalyticsService : IBalanceAnalyticsService
             .ToDictionary(g => g.Key, g => g.First().TrinketId);
 
         var availablePatchSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { currentPatch };
-        string? requestedPatch = string.IsNullOrWhiteSpace(filter.PatchVersion) ? null : filter.PatchVersion.Trim();
-        string? requestedMode = string.IsNullOrWhiteSpace(filter.Mode) ? null : filter.Mode.Trim();
+        foreach (var rel in releaseTimelineAsc)
+        {
+            availablePatchSet.Add(rel.Version.Trim());
+        }
+        string? requestedMode = string.IsNullOrWhiteSpace(filter.Mode) ||
+                                string.Equals(filter.Mode.Trim(), "ALL", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : filter.Mode.Trim();
+
+        // Include patch versions known from saved snapshots as well
+        if (_snapshotRepo != null)
+        {
+            var savedSnaps = await _snapshotRepo.GetAllAsync();
+            foreach (var s in savedSnaps)
+            {
+                if (!string.IsNullOrWhiteSpace(s?.PatchVersion) &&
+                    !s.PatchVersion.StartsWith("test_patch_", StringComparison.OrdinalIgnoreCase))
+                {
+                    availablePatchSet.Add(s.PatchVersion.Trim());
+                }
+            }
+        }
 
         // 1. Explicit telemetry records (e.g. POST /api/analytics/telemetry & self-test)
         var allTelemetry = await _telemetryRepo.GetAllAsync();
@@ -104,8 +169,8 @@ public class BalanceAnalyticsService : IBalanceAnalyticsService
             if (requestedPatch == null && isTestPatch) continue;
             if (requestedPatch != null && !string.Equals(t.PatchVersion?.Trim(), requestedPatch, StringComparison.OrdinalIgnoreCase)) continue;
             if (requestedMode != null && !string.Equals(t.Mode?.Trim(), requestedMode, StringComparison.OrdinalIgnoreCase)) continue;
-            if (filter.FromDate.HasValue && t.CreatedAt < filter.FromDate.Value) continue;
-            if (filter.ToDate.HasValue && t.CreatedAt > filter.ToDate.Value) continue;
+            if (effectiveFromDate.HasValue && t.CreatedAt < effectiveFromDate.Value) continue;
+            if (effectiveToDate.HasValue && t.CreatedAt > effectiveToDate.Value) continue;
 
             matches.Add(t);
             if (!string.IsNullOrWhiteSpace(t.MatchId))
@@ -127,9 +192,33 @@ public class BalanceAnalyticsService : IBalanceAnalyticsService
                 continue;
             }
 
-            string matchPatch = !string.IsNullOrWhiteSpace(h.PatchVersion)
-                ? h.PatchVersion.Trim()
-                : currentPatch;
+            var matchTime = h.CompletedAt != default ? h.CompletedAt : h.CreatedAt;
+
+            // Resolve true patch version from official release timeline when available,
+            // so historical matches recorded before GameVersionConfig was bumped map accurately to their release window.
+            string matchPatch;
+            bool isTestHistoryPatch = !string.IsNullOrWhiteSpace(h.PatchVersion) &&
+                                      h.PatchVersion.StartsWith("test_patch_", StringComparison.OrdinalIgnoreCase);
+            if (isTestHistoryPatch)
+            {
+                matchPatch = h.PatchVersion.Trim();
+            }
+            else if (releaseTimelineAsc.Count > 0 && matchTime != default)
+            {
+                matchPatch = ResolvePatchVersionByTimestamp(matchTime, releaseTimelineAsc, h.PatchVersion);
+            }
+            else if (!string.IsNullOrWhiteSpace(h.PatchVersion))
+            {
+                matchPatch = h.PatchVersion.Trim();
+            }
+            else if (activeWindowStartUtc.HasValue && matchTime != default && matchTime < activeWindowStartUtc.Value)
+            {
+                matchPatch = "legacy";
+            }
+            else
+            {
+                matchPatch = currentPatch;
+            }
 
             if (!matchPatch.StartsWith("test_patch_", StringComparison.OrdinalIgnoreCase))
             {
@@ -151,9 +240,9 @@ public class BalanceAnalyticsService : IBalanceAnalyticsService
                 continue;
             }
 
-            var matchTime = h.CompletedAt != default ? h.CompletedAt : h.CreatedAt;
-            if (filter.FromDate.HasValue && matchTime < filter.FromDate.Value) continue;
-            if (filter.ToDate.HasValue && matchTime > filter.ToDate.Value) continue;
+            if (effectiveFromDate.HasValue && matchTime < effectiveFromDate.Value) continue;
+            if (effectiveToDate.HasValue && matchTime >= effectiveToDate.Value && windowScope == "VERSION_WINDOW") continue;
+            if (effectiveToDate.HasValue && matchTime > effectiveToDate.Value && windowScope != "VERSION_WINDOW") continue;
 
             var converted = ConvertHistoryToTelemetry(h, matchPatch, weaponBySkill, trinketBySkill);
             if (converted != null && converted.Units.Count > 0)
@@ -177,7 +266,14 @@ public class BalanceAnalyticsService : IBalanceAnalyticsService
             PatchVersion = filter.PatchVersion,
             AvailablePatchVersions = availablePatches,
             Mode = filter.Mode,
-            TotalMatches = totalMatches
+            TotalMatches = totalMatches,
+            ActiveVersion = currentPatch,
+            ActiveVersionUpdatedAt = activeUpdatedAt,
+            BalanceWindowStartUtc = activeWindowStartUtc,
+            BalanceBaselineNote = versionConfig?.BalanceBaselineNote,
+            AppliedFromDate = effectiveFromDate,
+            AppliedToDate = effectiveToDate,
+            WindowScope = windowScope
         };
 
         if (totalMatches == 0)
@@ -200,25 +296,21 @@ public class BalanceAnalyticsService : IBalanceAnalyticsService
                 bool isWinner = !string.IsNullOrEmpty(winnerId) &&
                                 string.Equals(unit.PlayerId, winnerId, StringComparison.OrdinalIgnoreCase);
 
-                // Accumulate Unit
                 if (unit.UnitUId > 0)
                 {
                     Accumulate(unitStats, unit.UnitUId, isWinner, unit.Survived, unit.DamageDealt);
                 }
 
-                // Accumulate Weapon
                 if (unit.WeaponId > 0)
                 {
                     Accumulate(weaponStats, unit.WeaponId, isWinner, unit.Survived, unit.DamageDealt);
                 }
 
-                // Accumulate Trinket
                 if (unit.TrinketId > 0)
                 {
                     Accumulate(trinketStats, unit.TrinketId, isWinner, unit.Survived, unit.DamageDealt);
                 }
 
-                // Accumulate Skills
                 if (unit.SkillIds != null)
                 {
                     foreach (var skillId in unit.SkillIds.Distinct())
@@ -239,6 +331,443 @@ public class BalanceAnalyticsService : IBalanceAnalyticsService
 
         return response;
     }
+
+    public async Task<BalanceSnapshotDetailDto> CreateSnapshotAsync(CreateBalanceSnapshotDto dto, string? adminUsername)
+    {
+        if (_snapshotRepo == null)
+        {
+            throw new InvalidOperationException("BalanceVersionSnapshot repository is not configured.");
+        }
+
+        var versionConfig = await _gameVersionService.GetVersionConfigAsync();
+        string patchVersion = !string.IsNullOrWhiteSpace(dto.PatchVersion)
+            ? dto.PatchVersion.Trim()
+            : (!string.IsNullOrWhiteSpace(versionConfig?.LatestVersion) ? versionConfig.LatestVersion.Trim() : "1.0.0");
+
+        string mode = string.IsNullOrWhiteSpace(dto.Mode) ||
+                      string.Equals(dto.Mode.Trim(), "ALL", StringComparison.OrdinalIgnoreCase)
+            ? "ALL"
+            : dto.Mode.Trim().ToUpperInvariant();
+
+        var now = DateTime.UtcNow;
+        DateTime? windowStart = dto.FromDate;
+        if (!windowStart.HasValue && dto.SinceLastUpdate && versionConfig != null)
+        {
+            windowStart = versionConfig.BalanceWindowStartUtc != default
+                ? versionConfig.BalanceWindowStartUtc
+                : (versionConfig.UpdatedAt != default ? versionConfig.UpdatedAt : null);
+        }
+        DateTime windowEnd = dto.ToDate ?? now;
+
+        var filter = new BalanceAnalyticsFilterDto
+        {
+            PatchVersion = patchVersion,
+            Mode = mode == "ALL" ? null : mode,
+            FromDate = windowStart,
+            ToDate = windowEnd,
+            SinceLastUpdate = false
+        };
+
+        var metrics = await GetBalanceMetricsAsync(filter);
+        int outlierCount =
+            metrics.Units.Count(x => x.IsOutlier) +
+            metrics.Weapons.Count(x => x.IsOutlier) +
+            metrics.Trinkets.Count(x => x.IsOutlier) +
+            metrics.Skills.Count(x => x.IsOutlier);
+
+        string triggerType = !string.IsNullOrWhiteSpace(dto.TriggerType)
+            ? dto.TriggerType.Trim().ToUpperInvariant()
+            : (dto.ResetBalanceBaseline ? "HOTFIX_BASELINE" : "MANUAL");
+
+        string actor = string.IsNullOrWhiteSpace(adminUsername) ? "Admin" : adminUsername.Trim();
+        string label = !string.IsNullOrWhiteSpace(dto.Label)
+            ? dto.Label.Trim()
+            : $"v{patchVersion} Snapshot ({now:yyyy-MM-dd HH:mm} UTC)";
+
+        var snapshot = new BalanceVersionSnapshot
+        {
+            PatchVersion = patchVersion,
+            Label = label,
+            Mode = mode,
+            WindowStartUtc = windowStart,
+            WindowEndUtc = windowEnd,
+            TriggerType = triggerType,
+            PatchNotes = dto.PatchNotes ?? versionConfig?.PatchNotes,
+            TotalMatches = metrics.TotalMatches,
+            OutlierCount = outlierCount,
+            Units = metrics.Units,
+            Weapons = metrics.Weapons,
+            Trinkets = metrics.Trinkets,
+            Skills = metrics.Skills,
+            CreatedAt = now,
+            CreatedBy = actor
+        };
+
+        await _snapshotRepo.CreateAsync(snapshot);
+
+        if (dto.ResetBalanceBaseline)
+        {
+            await _gameVersionService.ResetBalanceWindowBaselineAsync(
+                $"Baseline reset after snapshot '{label}'",
+                actor);
+        }
+
+        if (_auditRepo != null)
+        {
+            await AdminSecurityHelper.TryRecordAuditAsync(_auditRepo, new AdminAuditLog
+            {
+                Category = "Balance",
+                Action = "CreateBalanceSnapshot",
+                TargetId = snapshot.Id,
+                TargetType = "BalanceVersionSnapshot",
+                TargetLabel = $"{snapshot.Label} (v{snapshot.PatchVersion})",
+                ActorUsername = actor,
+                ActorRole = "Admin",
+                Rationale = $"Saved balance snapshot ({snapshot.TriggerType}, {snapshot.TotalMatches} matches, {snapshot.OutlierCount} outliers, resetBaseline={dto.ResetBalanceBaseline})",
+                Timestamp = now
+            });
+        }
+
+        return ToDetailDto(snapshot);
+    }
+
+    public async Task<List<BalanceSnapshotSummaryDto>> BackfillOfficialVersionSnapshotsAsync(string? adminUsername)
+    {
+        if (_snapshotRepo == null) return [];
+
+        var versionConfig = await _gameVersionService.GetVersionConfigAsync();
+        var releaseTimelineAsc = (versionConfig?.ReleaseHistory ?? [])
+            .Where(r => r != null && !string.IsNullOrWhiteSpace(r.Version) && r.EndedAtUtc.HasValue)
+            .OrderBy(r => r.ReleasedAtUtc)
+            .ToList();
+
+        if (releaseTimelineAsc.Count == 0)
+        {
+            return await GetSnapshotsAsync();
+        }
+
+        var existingSnapshots = await _snapshotRepo.GetAllAsync();
+        var existingByPatch = new HashSet<string>(
+            existingSnapshots
+                .Where(s => s != null &&
+                            !string.IsNullOrWhiteSpace(s.PatchVersion) &&
+                            (string.Equals(s.TriggerType, "BACKFILL_HISTORY", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(s.TriggerType, "AUTO_ON_VERSION_PUBLISH", StringComparison.OrdinalIgnoreCase)))
+                .Select(s => s.PatchVersion.Trim()),
+            StringComparer.OrdinalIgnoreCase);
+
+        string actor = string.IsNullOrWhiteSpace(adminUsername) ? "System" : adminUsername.Trim();
+
+        foreach (var rel in releaseTimelineAsc)
+        {
+            string ver = rel.Version.Trim();
+            if (existingByPatch.Contains(ver)) continue;
+
+            // Format Vietnam local dates (UTC+7) cleanly in label
+            var startVn = rel.ReleasedAtUtc.AddHours(7);
+            var endVn = rel.EndedAtUtc!.Value.AddHours(7);
+            string label = $"v{ver} Official Window ({startVn:dd/MM} – {endVn:dd/MM/yyyy})";
+
+            await CreateSnapshotAsync(new CreateBalanceSnapshotDto
+            {
+                PatchVersion = ver,
+                Label = label,
+                Mode = "ALL",
+                FromDate = rel.ReleasedAtUtc,
+                ToDate = rel.EndedAtUtc.Value.AddTicks(-1),
+                SinceLastUpdate = false,
+                ResetBalanceBaseline = false,
+                TriggerType = "BACKFILL_HISTORY",
+                PatchNotes = string.IsNullOrWhiteSpace(rel.PatchNotes) ? $"Official build {rel.FileName}" : rel.PatchNotes
+            }, actor);
+        }
+
+        return await GetSnapshotsAsync();
+    }
+
+    private static string ResolvePatchVersionByTimestamp(
+        DateTime matchTime,
+        List<GameVersionReleaseEntry> releaseTimelineAsc,
+        string? storedPatchVersion)
+    {
+        for (int i = releaseTimelineAsc.Count - 1; i >= 0; i--)
+        {
+            var rel = releaseTimelineAsc[i];
+            if (matchTime >= rel.ReleasedAtUtc && (!rel.EndedAtUtc.HasValue || matchTime < rel.EndedAtUtc.Value))
+            {
+                return rel.Version.Trim();
+            }
+        }
+
+        // Match occurred before the earliest tracked release (before 18/11/2026)
+        return !string.IsNullOrWhiteSpace(storedPatchVersion)
+            ? storedPatchVersion.Trim()
+            : "legacy";
+    }
+
+    public async Task<List<BalanceSnapshotSummaryDto>> GetSnapshotsAsync(string? patchVersion = null)
+    {
+        if (_snapshotRepo == null) return [];
+
+        var all = await _snapshotRepo.GetAllAsync();
+        IEnumerable<BalanceVersionSnapshot> query = all.Where(s => s != null);
+
+        if (!string.IsNullOrWhiteSpace(patchVersion) &&
+            !string.Equals(patchVersion.Trim(), "ALL", StringComparison.OrdinalIgnoreCase))
+        {
+            string target = patchVersion.Trim();
+            query = query.Where(s => string.Equals(s.PatchVersion?.Trim(), target, StringComparison.OrdinalIgnoreCase));
+        }
+
+        return query
+            .OrderByDescending(s => s.CreatedAt)
+            .Select(ToSummaryDto)
+            .ToList();
+    }
+
+    public async Task<BalanceSnapshotDetailDto?> GetSnapshotByIdAsync(string id)
+    {
+        if (_snapshotRepo == null || string.IsNullOrWhiteSpace(id)) return null;
+        var entity = await _snapshotRepo.GetByIdAsync(id);
+        return entity == null ? null : ToDetailDto(entity);
+    }
+
+    public async Task<bool> DeleteSnapshotAsync(string id, string? adminUsername)
+    {
+        if (_snapshotRepo == null || string.IsNullOrWhiteSpace(id)) return false;
+
+        var existing = await _snapshotRepo.GetByIdAsync(id);
+        if (existing == null) return false;
+
+        await _snapshotRepo.DeleteAsync(id);
+
+        if (_auditRepo != null)
+        {
+            string actor = string.IsNullOrWhiteSpace(adminUsername) ? "Admin" : adminUsername.Trim();
+            await AdminSecurityHelper.TryRecordAuditAsync(_auditRepo, new AdminAuditLog
+            {
+                Category = "Balance",
+                Action = "DeleteBalanceSnapshot",
+                TargetId = id,
+                TargetType = "BalanceVersionSnapshot",
+                TargetLabel = $"{existing.Label} (v{existing.PatchVersion})",
+                ActorUsername = actor,
+                ActorRole = "Admin",
+                Rationale = $"Deleted balance snapshot for v{existing.PatchVersion}",
+                Timestamp = DateTime.UtcNow
+            });
+        }
+
+        return true;
+    }
+
+    public async Task<BalanceComparisonResponseDto?> CompareAsync(
+        string baseSnapshotId,
+        string? targetSnapshotId,
+        bool targetLive = false,
+        string? mode = null)
+    {
+        if (_snapshotRepo == null || string.IsNullOrWhiteSpace(baseSnapshotId)) return null;
+
+        var baseSnap = await _snapshotRepo.GetByIdAsync(baseSnapshotId);
+        if (baseSnap == null) return null;
+
+        BalanceComparisonEndpointDto targetEndpoint;
+        List<BalanceMetricItemDto> targetUnits;
+        List<BalanceMetricItemDto> targetWeapons;
+        List<BalanceMetricItemDto> targetTrinkets;
+        List<BalanceMetricItemDto> targetSkills;
+
+        if (targetLive || string.IsNullOrWhiteSpace(targetSnapshotId))
+        {
+            var versionConfig = await _gameVersionService.GetVersionConfigAsync();
+            string activeVer = string.IsNullOrWhiteSpace(versionConfig?.LatestVersion)
+                ? "1.0.0"
+                : versionConfig.LatestVersion.Trim();
+
+            var liveMetrics = await GetBalanceMetricsAsync(new BalanceAnalyticsFilterDto
+            {
+                PatchVersion = activeVer,
+                Mode = mode,
+                SinceLastUpdate = true
+            });
+
+            int liveOutliers =
+                liveMetrics.Units.Count(x => x.IsOutlier) +
+                liveMetrics.Weapons.Count(x => x.IsOutlier) +
+                liveMetrics.Trinkets.Count(x => x.IsOutlier) +
+                liveMetrics.Skills.Count(x => x.IsOutlier);
+
+            targetEndpoint = new BalanceComparisonEndpointDto
+            {
+                Source = "LIVE_CURRENT",
+                SnapshotId = null,
+                PatchVersion = activeVer,
+                Label = $"Live v{activeVer} (Since Last Update)",
+                WindowStartUtc = liveMetrics.AppliedFromDate ?? liveMetrics.BalanceWindowStartUtc,
+                WindowEndUtc = DateTime.UtcNow,
+                TotalMatches = liveMetrics.TotalMatches,
+                OutlierCount = liveOutliers
+            };
+            targetUnits = liveMetrics.Units;
+            targetWeapons = liveMetrics.Weapons;
+            targetTrinkets = liveMetrics.Trinkets;
+            targetSkills = liveMetrics.Skills;
+        }
+        else
+        {
+            var targetSnap = await _snapshotRepo.GetByIdAsync(targetSnapshotId);
+            if (targetSnap == null) return null;
+
+            targetEndpoint = new BalanceComparisonEndpointDto
+            {
+                Source = "SNAPSHOT",
+                SnapshotId = targetSnap.Id,
+                PatchVersion = targetSnap.PatchVersion,
+                Label = targetSnap.Label,
+                WindowStartUtc = targetSnap.WindowStartUtc,
+                WindowEndUtc = targetSnap.WindowEndUtc,
+                TotalMatches = targetSnap.TotalMatches,
+                OutlierCount = targetSnap.OutlierCount
+            };
+            targetUnits = targetSnap.Units;
+            targetWeapons = targetSnap.Weapons;
+            targetTrinkets = targetSnap.Trinkets;
+            targetSkills = targetSnap.Skills;
+        }
+
+        var baseEndpoint = new BalanceComparisonEndpointDto
+        {
+            Source = "SNAPSHOT",
+            SnapshotId = baseSnap.Id,
+            PatchVersion = baseSnap.PatchVersion,
+            Label = baseSnap.Label,
+            WindowStartUtc = baseSnap.WindowStartUtc,
+            WindowEndUtc = baseSnap.WindowEndUtc,
+            TotalMatches = baseSnap.TotalMatches,
+            OutlierCount = baseSnap.OutlierCount
+        };
+
+        var unitsDiff = DiffCategory(baseSnap.Units, targetUnits, "Unit");
+        var weaponsDiff = DiffCategory(baseSnap.Weapons, targetWeapons, "Weapon");
+        var trinketsDiff = DiffCategory(baseSnap.Trinkets, targetTrinkets, "Trinket");
+        var skillsDiff = DiffCategory(baseSnap.Skills, targetSkills, "Skill");
+
+        var allDiffs = unitsDiff.Concat(weaponsDiff).Concat(trinketsDiff).Concat(skillsDiff).ToList();
+
+        return new BalanceComparisonResponseDto
+        {
+            Base = baseEndpoint,
+            Target = targetEndpoint,
+            Summary = new BalanceComparisonSummaryDto
+            {
+                OutliersResolved = allDiffs.Count(d => d.OutlierStatus == "RESOLVED"),
+                OutliersPersisting = allDiffs.Count(d => d.OutlierStatus == "PERSISTING"),
+                NewOutliers = allDiffs.Count(d => d.OutlierStatus == "NEW_OUTLIER"),
+                MatchVolumeDelta = targetEndpoint.TotalMatches - baseEndpoint.TotalMatches
+            },
+            Units = unitsDiff,
+            Weapons = weaponsDiff,
+            Trinkets = trinketsDiff,
+            Skills = skillsDiff
+        };
+    }
+
+    private static List<BalanceComparisonItemDto> DiffCategory(
+        List<BalanceMetricItemDto> baseItems,
+        List<BalanceMetricItemDto> targetItems,
+        string category)
+    {
+        var baseMap = baseItems.GroupBy(i => i.Id).ToDictionary(g => g.Key, g => g.First());
+        var targetMap = targetItems.GroupBy(i => i.Id).ToDictionary(g => g.Key, g => g.First());
+        var allIds = baseMap.Keys.Union(targetMap.Keys);
+
+        var result = new List<BalanceComparisonItemDto>();
+        foreach (var id in allIds)
+        {
+            baseMap.TryGetValue(id, out var b);
+            targetMap.TryGetValue(id, out var t);
+
+            bool baseOutlier = b?.IsOutlier ?? false;
+            bool targetOutlier = t?.IsOutlier ?? false;
+            string status = (baseOutlier, targetOutlier) switch
+            {
+                (true, false) => "RESOLVED",
+                (true, true) => "PERSISTING",
+                (false, true) => "NEW_OUTLIER",
+                _ => "BALANCED"
+            };
+
+            double baseWr = b?.WinRate ?? 0;
+            double targetWr = t?.WinRate ?? 0;
+            double basePr = b?.PickRate ?? 0;
+            double targetPr = t?.PickRate ?? 0;
+            double baseDmg = b?.AvgDamage ?? 0;
+            double targetDmg = t?.AvgDamage ?? 0;
+
+            result.Add(new BalanceComparisonItemDto
+            {
+                Id = id,
+                Name = t?.Name ?? b?.Name ?? $"{category} #{id}",
+                Category = category,
+                BasePickCount = b?.PickCount ?? 0,
+                TargetPickCount = t?.PickCount ?? 0,
+                BasePickRate = basePr,
+                TargetPickRate = targetPr,
+                PickRateDelta = Math.Round(targetPr - basePr, 4),
+                BaseWinRate = baseWr,
+                TargetWinRate = targetWr,
+                WinRateDelta = Math.Round(targetWr - baseWr, 4),
+                BaseAvgDamage = baseDmg,
+                TargetAvgDamage = targetDmg,
+                AvgDamageDelta = Math.Round(targetDmg - baseDmg, 1),
+                BaseIsOutlier = baseOutlier,
+                TargetIsOutlier = targetOutlier,
+                OutlierStatus = status
+            });
+        }
+
+        return result
+            .OrderByDescending(x => Math.Abs(x.WinRateDelta))
+            .ThenByDescending(x => x.TargetPickCount)
+            .ToList();
+    }
+
+    private static BalanceSnapshotSummaryDto ToSummaryDto(BalanceVersionSnapshot s) => new()
+    {
+        Id = s.Id,
+        PatchVersion = s.PatchVersion,
+        Label = s.Label,
+        Mode = s.Mode,
+        WindowStartUtc = s.WindowStartUtc,
+        WindowEndUtc = s.WindowEndUtc,
+        TriggerType = s.TriggerType,
+        PatchNotes = s.PatchNotes,
+        TotalMatches = s.TotalMatches,
+        OutlierCount = s.OutlierCount,
+        CreatedAt = s.CreatedAt,
+        CreatedBy = s.CreatedBy
+    };
+
+    private static BalanceSnapshotDetailDto ToDetailDto(BalanceVersionSnapshot s) => new()
+    {
+        Id = s.Id,
+        PatchVersion = s.PatchVersion,
+        Label = s.Label,
+        Mode = s.Mode,
+        WindowStartUtc = s.WindowStartUtc,
+        WindowEndUtc = s.WindowEndUtc,
+        TriggerType = s.TriggerType,
+        PatchNotes = s.PatchNotes,
+        TotalMatches = s.TotalMatches,
+        OutlierCount = s.OutlierCount,
+        CreatedAt = s.CreatedAt,
+        CreatedBy = s.CreatedBy,
+        Units = s.Units,
+        Weapons = s.Weapons,
+        Trinkets = s.Trinkets,
+        Skills = s.Skills
+    };
 
     private static MatchUnitTelemetry? ConvertHistoryToTelemetry(
         MatchHistory history,

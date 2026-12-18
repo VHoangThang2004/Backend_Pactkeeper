@@ -607,14 +607,15 @@ public class PlayerController : ControllerBase
             return BadRequest(new { message = $"WeaponDefinition #{dto.WeaponDefinitionId} not found." });
         }
 
-        profile.OwnedWeapons.Add(new OwnedWeapon
-        {
-            OwnedWeaponId = Guid.NewGuid().ToString(),
-            WeaponDefinitionId = dto.WeaponDefinitionId
-        });
+        var (_, compensationGems) = PlayerProfileService.ApplyReward(
+            profile,
+            new Reward { Type = RewardType.Weapon, DefinitionId = dto.WeaponDefinitionId });
 
         await _profileRepository.UpdateAsync(profile.Id, profile);
-        return Ok(new { message = $"Granted weapon #{dto.WeaponDefinitionId}." });
+        string message = compensationGems > 0
+            ? $"Player already owns max ({PlayerProfileService.MaxWeaponCopies}) of weapon #{dto.WeaponDefinitionId}; awarded {compensationGems} compensation gems."
+            : $"Granted weapon #{dto.WeaponDefinitionId}.";
+        return Ok(new { message, compensationGems });
     }
 
     // DELETE /api/player/{playerId}/weapons/{ownedWeaponId} - Admin only

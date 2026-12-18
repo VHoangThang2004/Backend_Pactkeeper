@@ -428,11 +428,7 @@ public class PlayerProfileService : IPlayerProfileService
         }
 
         foreach (var defId in weaponDefIds)
-            profile.OwnedWeapons.Add(new OwnedWeapon
-            {
-                OwnedWeaponId = Guid.NewGuid().ToString(),
-                WeaponDefinitionId = defId,
-            });
+            ApplyReward(profile, new Reward { Type = RewardType.Weapon, DefinitionId = defId });
 
         foreach (var defId in trinketDefIds)
             ApplyReward(profile, new Reward { Type = RewardType.Trinket, DefinitionId = defId });
@@ -440,6 +436,7 @@ public class PlayerProfileService : IPlayerProfileService
         await _repository.UpdateAsync(profile.Id, profile);
     }
 
+    public const int MaxWeaponCopies = 5;
     public const int MaxTrinketCopies = 5;
 
     // Gems awarded instead of a duplicate item, by tier
@@ -465,7 +462,8 @@ public class PlayerProfileService : IPlayerProfileService
                 return (false, 0);
 
             case RewardType.Weapon:
-                if (profile.OwnedWeapons.Any(w => w.WeaponDefinitionId == reward.DefinitionId))
+                int existingWeaponCount = profile.OwnedWeapons.Count(w => w.WeaponDefinitionId == reward.DefinitionId);
+                if (existingWeaponCount >= MaxWeaponCopies)
                 {
                     int comp = DuplicateCompensation(rewardTier);
                     profile.Gems += comp;
@@ -476,7 +474,7 @@ public class PlayerProfileService : IPlayerProfileService
                     OwnedWeaponId = Guid.NewGuid().ToString(),
                     WeaponDefinitionId = reward.DefinitionId,
                 });
-                return (false, 0);
+                return (existingWeaponCount > 0, 0);
 
             case RewardType.Trinket:
                 int existingTrinketCount = profile.OwnedTrinkets.Count(t => t.TrinketDefinitionId == reward.DefinitionId);

@@ -171,8 +171,17 @@ public class PlayerProfileServiceTests
             OwnedUnits = [new OwnedUnit { OwnedUnitId = "u1", UnitDefinitionUId = 6, UnlockedClassIds = [6] }]
         };
 
+        // Weapon copies 2..5 are kept with IsDuplicate=true and 0 compensation; 6th copy awards compensation gems
+        for (int copy = 2; copy <= PlayerProfileService.MaxWeaponCopies; copy++)
+        {
+            var rWeaponKept = PlayerProfileService.ApplyReward(profile, new Reward { Type = RewardType.Weapon, DefinitionId = 10 }, rewardTier: 1);
+            Assert.Equal((true, 0), rWeaponKept);
+        }
+        Assert.Equal(PlayerProfileService.MaxWeaponCopies, profile.OwnedWeapons.Count(w => w.WeaponDefinitionId == 10));
+
         var r1 = PlayerProfileService.ApplyReward(profile, new Reward { Type = RewardType.Weapon, DefinitionId = 10 }, rewardTier: 1);
         Assert.Equal((true, 30), r1);
+        Assert.Equal(PlayerProfileService.MaxWeaponCopies, profile.OwnedWeapons.Count(w => w.WeaponDefinitionId == 10));
 
         // Trinket copies 2..5 are kept with IsDuplicate=true and 0 compensation; 6th copy awards compensation gems
         for (int copy = 2; copy <= PlayerProfileService.MaxTrinketCopies; copy++)
@@ -221,24 +230,28 @@ public class PlayerProfileServiceTests
     [Trait("Function", "FN06")]
     [Trait("UTCID", "UTCID10")]
     [Trait("Type", "N")]
-    public async Task UTCID10_GrantItemsAsync_TrinketCap_AwardsCompensationGems()
+    public async Task UTCID10_GrantItemsAsync_EquipmentCap_AwardsCompensationGems()
     {
         var profile = new PlayerProfile
         {
             Id = "prof-1",
             PlayerId = "p1",
             Gems = 0,
+            OwnedWeapons = Enumerable.Range(1, 4)
+                .Select(i => new OwnedWeapon { OwnedWeaponId = $"w{i}", WeaponDefinitionId = 10 })
+                .ToList(),
             OwnedTrinkets = Enumerable.Range(1, 4)
                 .Select(i => new OwnedTrinket { OwnedTrinketId = $"t{i}", TrinketDefinitionId = 20 })
                 .ToList()
         };
         _profileRepo.Setup(r => r.GetByFilterAsync(It.IsAny<Expression<Func<PlayerProfile, bool>>>())).ReturnsAsync(profile);
 
-        // Grant 2 copies of trinket 20: 5th copy is added, 6th copy is converted to 30 compensation gems
-        await _sut.GrantItemsAsync("p1", [], [], [20, 20]);
+        // Grant 2 copies each of weapon 10 and trinket 20: 5th copy is added, 6th copy is converted to 30 compensation gems each
+        await _sut.GrantItemsAsync("p1", [], [10, 10], [20, 20]);
 
+        Assert.Equal(PlayerProfileService.MaxWeaponCopies, profile.OwnedWeapons.Count(w => w.WeaponDefinitionId == 10));
         Assert.Equal(PlayerProfileService.MaxTrinketCopies, profile.OwnedTrinkets.Count(t => t.TrinketDefinitionId == 20));
-        Assert.Equal(30, profile.Gems);
+        Assert.Equal(60, profile.Gems);
         _profileRepo.Verify(r => r.UpdateAsync("prof-1", profile), Times.Once);
     }
 }

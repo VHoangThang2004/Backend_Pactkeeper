@@ -652,14 +652,15 @@ public class PlayerController : ControllerBase
             return BadRequest(new { message = $"TrinketDefinition #{dto.TrinketDefinitionId} not found." });
         }
 
-        profile.OwnedTrinkets.Add(new OwnedTrinket
-        {
-            OwnedTrinketId = Guid.NewGuid().ToString(),
-            TrinketDefinitionId = dto.TrinketDefinitionId
-        });
+        var (_, compensationGems) = PlayerProfileService.ApplyReward(
+            profile,
+            new Reward { Type = RewardType.Trinket, DefinitionId = dto.TrinketDefinitionId });
 
         await _profileRepository.UpdateAsync(profile.Id, profile);
-        return Ok(new { message = $"Granted trinket #{dto.TrinketDefinitionId}." });
+        string message = compensationGems > 0
+            ? $"Player already owns max ({PlayerProfileService.MaxTrinketCopies}) of trinket #{dto.TrinketDefinitionId}; awarded {compensationGems} compensation gems."
+            : $"Granted trinket #{dto.TrinketDefinitionId}.";
+        return Ok(new { message, compensationGems });
     }
 
     // DELETE /api/player/{playerId}/trinkets/{ownedTrinketId} - Admin only

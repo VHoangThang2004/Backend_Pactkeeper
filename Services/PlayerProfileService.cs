@@ -435,14 +435,12 @@ public class PlayerProfileService : IPlayerProfileService
             });
 
         foreach (var defId in trinketDefIds)
-            profile.OwnedTrinkets.Add(new OwnedTrinket
-            {
-                OwnedTrinketId = Guid.NewGuid().ToString(),
-                TrinketDefinitionId = defId,
-            });
+            ApplyReward(profile, new Reward { Type = RewardType.Trinket, DefinitionId = defId });
 
         await _repository.UpdateAsync(profile.Id, profile);
     }
+
+    public const int MaxTrinketCopies = 5;
 
     // Gems awarded instead of a duplicate item, by tier
     private static int DuplicateCompensation(int tier) => tier switch
@@ -481,7 +479,8 @@ public class PlayerProfileService : IPlayerProfileService
                 return (false, 0);
 
             case RewardType.Trinket:
-                if (profile.OwnedTrinkets.Any(t => t.TrinketDefinitionId == reward.DefinitionId))
+                int existingTrinketCount = profile.OwnedTrinkets.Count(t => t.TrinketDefinitionId == reward.DefinitionId);
+                if (existingTrinketCount >= MaxTrinketCopies)
                 {
                     int comp = DuplicateCompensation(rewardTier);
                     profile.Gems += comp;
@@ -492,7 +491,7 @@ public class PlayerProfileService : IPlayerProfileService
                     OwnedTrinketId = Guid.NewGuid().ToString(),
                     TrinketDefinitionId = reward.DefinitionId,
                 });
-                return (false, 0);
+                return (existingTrinketCount > 0, 0);
 
             case RewardType.Unit:
                 var owned = profile.OwnedUnits.FirstOrDefault(u => u.UnitDefinitionUId == reward.DefinitionId);

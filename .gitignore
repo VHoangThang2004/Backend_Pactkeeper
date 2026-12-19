@@ -7,3 +7,6 @@ appsettings.Production.json
 mobile/
 adminDashboard/
 website/
+TestResults/
+Tests/live_swagger_results.json
+Tests/TestResults/

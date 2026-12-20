@@ -197,6 +197,7 @@ builder.Services.AddScoped<IMongoRepository<GameEventConfig>>(sp =>
 builder.Services.AddScoped<IMongoRepository<PlayerEventProgress>>(sp =>
     new MongoRepository<PlayerEventProgress>(sp.GetRequiredService<IMongoDatabase>(), "PlayerEventProgress"));
 builder.Services.AddScoped<IGameEventService, GameEventService>();
+builder.Services.AddScoped<IUserSessionService, UserSessionService>();
 
 var jwtSettings = builder.Configuration.GetSection("JwtSettings").Get<JwtSettings>()!;
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -214,6 +215,36 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         };
         options.Events = new JwtBearerEvents
         {
+            OnTokenValidated = async context =>
+            {
+                var principal = context.Principal;
+                var playerId = principal?.FindFirst("PlayerId")?.Value
+                    ?? principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+                var versionClaim = principal?.FindFirst("tv")?.Value;
+
+                if (string.IsNullOrEmpty(playerId) || !int.TryParse(versionClaim, out var tokenVersion))
+                {
+                    context.Fail("session_invalid");
+                    return;
+                }
+
+                var sessions = context.HttpContext.RequestServices.GetRequiredService<IUserSessionService>();
+                if (!await sessions.IsCurrentSessionAsync(playerId, tokenVersion))
+                    context.Fail("session_replaced");
+            },
+            OnChallenge = async context =>
+            {
+                if (context.AuthenticateFailure?.Message != "session_replaced") return;
+
+                context.HandleResponse();
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                context.Response.ContentType = "application/json";
+                await context.Response.WriteAsJsonAsync(new
+                {
+                    code = "session_replaced",
+                    message = "Your account is logged in somewhere else"
+                });
+            },
             OnMessageReceived = context =>
             {
                 var accessToken = context.Request.Query["access_token"];

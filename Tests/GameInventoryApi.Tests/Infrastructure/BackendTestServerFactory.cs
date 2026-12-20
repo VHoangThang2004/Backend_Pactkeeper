@@ -220,6 +220,7 @@ public sealed class BackendTestServerFactory : IDisposable
                 services.AddScoped<IGameEventService, GameEventService>();
                 services.AddScoped<IAdminSecurityService, AdminSecurityService>();
                 services.AddScoped<IAuthService, AuthService>();
+                services.AddScoped<IUserSessionService, UserSessionService>();
                 services.AddScoped<IMatchHistoryService, MatchHistoryService>();
                 services.AddScoped<IGameVersionService, GameVersionService>();
                 services.AddScoped<IBalanceAnalyticsService, BalanceAnalyticsService>();
@@ -238,6 +239,24 @@ public sealed class BackendTestServerFactory : IDisposable
                             ValidIssuer = TestJwtIssuer,
                             ValidAudience = TestJwtAudience,
                             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(TestJwtSecret))
+                        };
+                        options.Events = new JwtBearerEvents
+                        {
+                            OnTokenValidated = async context =>
+                            {
+                                var playerId = context.Principal?.FindFirst("PlayerId")?.Value
+                                    ?? context.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                                var versionClaim = context.Principal?.FindFirst("tv")?.Value;
+                                if (string.IsNullOrEmpty(playerId) || !int.TryParse(versionClaim, out var tokenVersion))
+                                {
+                                    context.Fail("session_invalid");
+                                    return;
+                                }
+
+                                var sessions = context.HttpContext.RequestServices.GetRequiredService<IUserSessionService>();
+                                if (!await sessions.IsCurrentSessionAsync(playerId, tokenVersion))
+                                    context.Fail("session_replaced");
+                            }
                         };
                     });
 
@@ -292,13 +311,20 @@ public sealed class BackendTestServerFactory : IDisposable
 
     public HttpClient CreateAuthenticatedClient(string userId, string username, string role, string? playerId = null)
     {
-        var token = GenerateJwt(userId, username, role, playerId ?? userId);
+        var user = Users.GetByIdAsync(userId).GetAwaiter().GetResult();
+        if (user == null)
+        {
+            user = new User { Id = userId, Username = username, Role = role };
+            Users.CreateAsync(user).GetAwaiter().GetResult();
+        }
+
+        var token = GenerateJwt(userId, username, role, playerId ?? userId, user.TokenVersion);
         var client = Server.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return client;
     }
 
-    public static string GenerateJwt(string userId, string username, string role, string? playerId = null)
+    public static string GenerateJwt(string userId, string username, string role, string? playerId = null, int tokenVersion = 0)
     {
         var claims = new List<Claim>
         {
@@ -306,7 +332,8 @@ public sealed class BackendTestServerFactory : IDisposable
             new(ClaimTypes.Name, username),
             new(ClaimTypes.Role, role),
             new("sub", userId),
-            new("PlayerId", playerId ?? userId)
+            new("PlayerId", playerId ?? userId),
+            new("tv", tokenVersion.ToString())
         };
 
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(TestJwtSecret));

@@ -15,7 +15,8 @@ public class SteamAuthService(
     IOptions<JwtSettings> jwtSettings,
     IOptions<SteamSettings> steamSettings,
     HttpClient httpClient,
-    ServerState serverState) : ISteamAuthService
+    ServerState serverState,
+    IUserSessionService userSessionService) : ISteamAuthService
 {
     private readonly IMongoRepository<User> _userRepository = userRepository;
     private readonly IPlayerProfileService _profileService = profileService;
@@ -23,6 +24,7 @@ public class SteamAuthService(
     private readonly SteamSettings _steamSettings = steamSettings.Value;
     private readonly HttpClient _httpClient = httpClient;
     private readonly ServerState _serverState = serverState;
+    private readonly IUserSessionService _userSessionService = userSessionService;
 
     public async Task<AuthResponseDto?> LoginWithSteamAsync(SteamLoginDto dto)
     {
@@ -57,8 +59,6 @@ public class SteamAuthService(
         }
         else
         {
-            user.LastLoginAt = now;
-            await _userRepository.UpdateAsync(user.Id, user);
             var profile = await _profileService.GetByFilterAsync(p => p.PlayerId == user.Id);
             if (profile != null)
             {
@@ -67,7 +67,10 @@ public class SteamAuthService(
             }
         }
 
-        return new AuthResponseDto(GenerateJwtToken(user), user.Role, user.Username, user.Id);
+        var sessionUser = await _userSessionService.StartNewSessionAsync(user.Id, now);
+        if (sessionUser == null) return null;
+
+        return new AuthResponseDto(GenerateJwtToken(sessionUser), sessionUser.Role, sessionUser.Username, sessionUser.Id);
     }
 
     private async Task<string> VerifySteamTicketAsync(string ticket)

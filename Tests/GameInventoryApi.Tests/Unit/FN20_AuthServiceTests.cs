@@ -30,7 +30,8 @@ public class FN20_AuthServiceTests
             ExpiryInMinutes = 60
         });
 
-        var svc = new AuthService(users, profiles, roles, audits, history, jwt, new ServerState());
+        var sessions = new UserSessionService(users);
+        var svc = new AuthService(users, profiles, roles, audits, history, sessions, jwt, new ServerState());
         return (svc, users, history, audits);
     }
 

@@ -1,5 +1,7 @@
 using GameInventoryApi.DTOs;
+using GameInventoryApi.Hubs;
 using GameInventoryApi.Services;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
@@ -22,6 +24,7 @@ public class AuthController : ControllerBase
     private readonly IGoogleAuthService _googleAuthService;
     private readonly IConfiguration _configuration;
     private readonly ITechnicalDiagnosticsService _diagnosticsService;
+    private readonly IHubContext<LobbyHub> _lobbyHub;
 
     private static readonly HttpClient _sharedHttpClient = new();
     private static readonly ConcurrentDictionary<string, (AuthResponseDto Response, DateTime ExpiresAtUtc)> _pendingLoginCodes = new();
@@ -51,13 +54,15 @@ public class AuthController : ControllerBase
         ISteamAuthService steamAuthService,
         IGoogleAuthService googleAuthService,
         IConfiguration configuration,
-        ITechnicalDiagnosticsService diagnosticsService)
+        ITechnicalDiagnosticsService diagnosticsService,
+        IHubContext<LobbyHub> lobbyHub)
     {
         _authService = authService;
         _steamAuthService = steamAuthService;
         _googleAuthService = googleAuthService;
         _configuration = configuration;
         _diagnosticsService = diagnosticsService;
+        _lobbyHub = lobbyHub;
     }
 
     [HttpPost("login")]
@@ -68,6 +73,7 @@ public class AuthController : ControllerBase
         var (response, statusCode, errorMessage) = await _authService.LoginWithContextAsync(dto, ipAddress, userAgent);
         if (response != null)
         {
+            await NotifyPreviousSessionAsync(response.PlayerId);
             return Ok(response);
         }
 
@@ -122,14 +128,35 @@ public class AuthController : ControllerBase
         var ipAddress = GetClientIpAddress();
         var userAgent = Request.Headers.UserAgent.ToString();
 
-        var (_, message) = await _authService.LogoutAsync(userId, username, role, ipAddress, userAgent);
+        int? tokenVersion = int.TryParse(User.FindFirst("tv")?.Value, out var parsedVersion)
+            ? parsedVersion
+            : null;
+        var (_, message) = await _authService.LogoutAsync(userId, tokenVersion, username, role, ipAddress, userAgent);
         return Ok(new { message });
     }
+
+    [HttpGet("session")]
+    [Authorize]
+    public IActionResult CheckSession() => Ok(new { valid = true });
 
     private string? GetAuthenticatedUserId() =>
         User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
         ?? User.FindFirst("sub")?.Value
         ?? User.FindFirst("PlayerId")?.Value;
+
+    private async Task NotifyPreviousSessionAsync(string playerId)
+    {
+        if (string.IsNullOrWhiteSpace(playerId)) return;
+        try
+        {
+            await _lobbyHub.Clients.Group(playerId).SendAsync("SessionReplaced");
+        }
+        catch (Exception ex)
+        {
+            // Login succeeds even if a previous device is temporarily unreachable.
+            Console.WriteLine($"[AuthController] Could not notify previous session for {playerId}: {ex.Message}");
+        }
+    }
 
     private string? GetClientIpAddress()
     {
@@ -145,7 +172,11 @@ public class AuthController : ControllerBase
     public async Task<ActionResult<AuthResponseDto>> SteamLogin([FromBody] SteamLoginDto dto)
     {
         var response = await _steamAuthService.LoginWithSteamAsync(dto);
-        if (response != null) return Ok(response);
+        if (response != null)
+        {
+            await NotifyPreviousSessionAsync(response.PlayerId);
+            return Ok(response);
+        }
 
         await _diagnosticsService.LogAsync(
             category: "LOGIN_ERROR",
@@ -162,7 +193,11 @@ public class AuthController : ControllerBase
     public async Task<ActionResult<AuthResponseDto>> GoogleLogin([FromBody] GoogleLoginDto dto)
     {
         var response = await _googleAuthService.LoginWithGoogleAsync(dto);
-        if (response != null) return Ok(response);
+        if (response != null)
+        {
+            await NotifyPreviousSessionAsync(response.PlayerId);
+            return Ok(response);
+        }
 
         await _diagnosticsService.LogAsync(
             category: "LOGIN_ERROR",
@@ -287,6 +322,8 @@ public class AuthController : ControllerBase
                     return Redirect("http://localhost:5000/callback?error=account_auth_failed");
                 return BadRequest("Xác thực thông tin tài khoản Google thất bại.");
             }
+
+            await NotifyPreviousSessionAsync(authResponse.PlayerId);
 
             string finalRedirectUrl;
             if (resolvedState == "pc")

@@ -15,7 +15,8 @@ public class GoogleAuthService(
     IPlayerProfileService profileService,
     IOptions<JwtSettings> jwtSettings,
     IOptions<GoogleSettings> googleSettings,
-    ServerState serverState
+    ServerState serverState,
+    IUserSessionService userSessionService
     ) : IGoogleAuthService
 {
     private readonly IMongoRepository<User> _userRepository = userRepository;
@@ -23,6 +24,7 @@ public class GoogleAuthService(
     private readonly JwtSettings _jwtSettings = jwtSettings.Value;
     private readonly GoogleSettings _googleSettings = googleSettings.Value;
     private readonly ServerState _serverState = serverState;
+    private readonly IUserSessionService _userSessionService = userSessionService;
 
     public async Task<AuthResponseDto?> LoginWithGoogleAsync(GoogleLoginDto dto)
     {
@@ -83,8 +85,6 @@ public class GoogleAuthService(
         }
         else
         {
-            user.LastLoginAt = now;
-            await _userRepository.UpdateAsync(user.Id, user);
             var profile = await _profileService.GetByFilterAsync(p => p.PlayerId == user.Id);
             if (profile != null)
             {
@@ -93,7 +93,10 @@ public class GoogleAuthService(
             }
         }
 
-        return new AuthResponseDto(GenerateJwtToken(user), user.Role, user.Username, user.Id);
+        var sessionUser = await _userSessionService.StartNewSessionAsync(user.Id, now);
+        if (sessionUser == null) return null;
+
+        return new AuthResponseDto(GenerateJwtToken(sessionUser), sessionUser.Role, sessionUser.Username, sessionUser.Id);
     }
 
     private string GenerateJwtToken(User user)

@@ -109,7 +109,8 @@ public class MatchController : ControllerBase
     public async Task<ActionResult<VerifyPlayerResponseDto>> VerifyPlayer(
         string matchId,
         [FromBody] VerifyPlayerRequestDto dto,
-        [FromServices] IOptionsMonitor<JwtBearerOptions> jwtOptions)
+        [FromServices] IOptionsMonitor<JwtBearerOptions> jwtOptions,
+        [FromServices] IUserSessionService userSessions)
     {
         var match = await _matchService.GetByMatchIdAsync(matchId);
         if (match == null) return await MatchMissing("verify-player", matchId);
@@ -119,7 +120,12 @@ public class MatchController : ControllerBase
         if (!result.IsValid) return Unauthorized(new { message = "invalid_token" });
 
         var playerId = result.ClaimsIdentity.FindFirst("PlayerId")?.Value;
-        if (playerId == null || (playerId != match.Player1Id && playerId != match.Player2Id))
+        var tokenVersionClaim = result.ClaimsIdentity.FindFirst("tv")?.Value;
+        if (playerId == null || !int.TryParse(tokenVersionClaim, out var tokenVersion)
+            || !await userSessions.IsCurrentSessionAsync(playerId, tokenVersion))
+            return Unauthorized(new { message = "session_replaced" });
+
+        if (playerId != match.Player1Id && playerId != match.Player2Id)
             return StatusCode(StatusCodes.Status403Forbidden, new { message = "not_in_match" });
 
         return Ok(new VerifyPlayerResponseDto(playerId));

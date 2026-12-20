@@ -15,6 +15,7 @@ public interface IAuthService
         string newPassword);
     Task<(bool Success, string Message)> LogoutAsync(
         string userId,
+        int? tokenVersion,
         string? username,
         string? role,
         string? ipAddress,

@@ -17,6 +17,7 @@ public class AuthService : IAuthService
     private readonly IMongoRepository<AdminRoleDefinition> _roleRepository;
     private readonly IMongoRepository<AdminAuditLog> _auditRepository;
     private readonly IMongoRepository<AdminLoginHistory> _loginHistoryRepository;
+    private readonly IUserSessionService _userSessionService;
     private readonly JwtSettings _jwtSettings;
     private readonly ServerState _serverState;
 
@@ -26,6 +27,7 @@ public class AuthService : IAuthService
         IMongoRepository<AdminRoleDefinition> roleRepository,
         IMongoRepository<AdminAuditLog> auditRepository,
         IMongoRepository<AdminLoginHistory> loginHistoryRepository,
+        IUserSessionService userSessionService,
         IOptions<JwtSettings> jwtSettings,
         ServerState serverState)
     {
@@ -34,6 +36,7 @@ public class AuthService : IAuthService
         _roleRepository = roleRepository;
         _auditRepository = auditRepository;
         _loginHistoryRepository = loginHistoryRepository;
+        _userSessionService = userSessionService;
         _jwtSettings = jwtSettings.Value;
         _serverState = serverState;
     }
@@ -140,13 +143,12 @@ public class AuthService : IAuthService
         }
 
         var now = DateTime.UtcNow;
+        string? migratedPasswordHash = null;
         if (!AdminSecurityHelper.IsHashedPassword(user.PasswordHash))
         {
             user.PasswordHash = AdminSecurityHelper.HashPassword(dto.Password);
+            migratedPasswordHash = user.PasswordHash;
         }
-        user.LastLoginAt = now;
-        user.LastLoginIp = ipAddress ?? user.LastLoginIp;
-        await _userRepository.UpdateAsync(user.Id, user);
 
         if (isPlayer)
         {
@@ -173,7 +175,15 @@ public class AuthService : IAuthService
             });
         }
 
-        var token = GenerateJwtToken(user, permissions);
+        var sessionUser = await _userSessionService.StartNewSessionAsync(
+            user.Id,
+            now,
+            ipAddress,
+            migratedPasswordHash);
+        if (sessionUser == null)
+            return (null, 500, "Could not create an active login session.");
+
+        var token = GenerateJwtToken(sessionUser, permissions);
         return (new AuthResponseDto(token, user.Role, user.Username, user.Id, permissions), 200, null);
     }
 
@@ -240,6 +250,7 @@ public class AuthService : IAuthService
 
     public async Task<(bool Success, string Message)> LogoutAsync(
         string userId,
+        int? tokenVersion,
         string? username,
         string? role,
         string? ipAddress,
@@ -249,11 +260,8 @@ public class AuthService : IAuthService
         if (ObjectId.TryParse(userId, out _))
         {
             user = await _userRepository.GetByIdAsync(userId);
-            if (user != null)
-            {
-                user.TokenVersion += 1;
-                await _userRepository.UpdateAsync(user.Id, user);
-            }
+            if (user != null && tokenVersion.HasValue)
+                await _userSessionService.RevokeSessionAsync(userId, tokenVersion.Value);
         }
 
         var resolvedUsername = user?.Username ?? username ?? "Unknown";

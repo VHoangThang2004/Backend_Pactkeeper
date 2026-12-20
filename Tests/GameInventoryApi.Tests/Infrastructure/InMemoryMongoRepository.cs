@@ -112,7 +112,21 @@ public class InMemoryMongoRepository<T> : IMongoRepository<T> where T : class
         lock (_lock)
         {
             var matched = _items.FirstOrDefault(predicate);
-            return Task.FromResult(matched);
+            if (matched == null) return Task.FromResult<T?>(null);
+
+            // User session updates use Mongo's atomic $inc(TokenVersion). Mirror that
+            // operation here so the in-memory integration setup follows production behavior.
+            var tokenVersion = typeof(T).GetProperty("TokenVersion");
+            if (tokenVersion?.PropertyType == typeof(int) && tokenVersion.CanWrite)
+            {
+                var before = System.Text.Json.JsonSerializer.Deserialize<T>(
+                    System.Text.Json.JsonSerializer.Serialize(matched));
+                var current = (int)(tokenVersion.GetValue(matched) ?? 0);
+                tokenVersion.SetValue(matched, current + 1);
+                return Task.FromResult<T?>(before);
+            }
+
+            return Task.FromResult<T?>(matched);
         }
     }
 

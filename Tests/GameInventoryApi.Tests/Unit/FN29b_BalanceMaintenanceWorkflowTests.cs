@@ -91,6 +91,10 @@ public class FN29b_BalanceMaintenanceWorkflowTests
                     CurrentSystemConfig.MaintenanceTitle = dto.MaintenanceTitle ?? string.Empty;
                     CurrentSystemConfig.MaintenanceMessage = dto.MaintenanceMessage ?? string.Empty;
                     CurrentSystemConfig.MaintenanceEstimatedEndUtc = dto.MaintenanceEstimatedEndUtc;
+                    CurrentSystemConfig.EnableRankedQueue = dto.EnableRankedQueue;
+                    CurrentSystemConfig.EnableFriendlyMatches = dto.EnableFriendlyMatches;
+                    CurrentSystemConfig.EnableGachaSummons = dto.EnableGachaSummons;
+                    CurrentSystemConfig.EnableTopUpStore = dto.EnableTopUpStore;
                     return CurrentSystemConfig;
                 });
 
@@ -107,6 +111,7 @@ public class FN29b_BalanceMaintenanceWorkflowTests
             proxyMock.Setup(p => p.SendCoreAsync(It.IsAny<string>(), It.IsAny<object?[]>(), It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask);
             clientsMock.Setup(c => c.All).Returns(proxyMock.Object);
+            clientsMock.Setup(c => c.Group(It.IsAny<string>())).Returns(proxyMock.Object);
             hubMock.Setup(h => h.Clients).Returns(clientsMock.Object);
 
             MaintenanceService = new MaintenanceWorkflowService(
@@ -259,12 +264,16 @@ public class FN29b_BalanceMaintenanceWorkflowTests
 
         Assert.Equal("SCHEDULED", scheduled.Status);
 
-        // Start drain -> blocks login & matchmaking, stays DRAINING while 1 match active
+        // Start drain -> blocks login & matchmaking, pauses Gacha & Store, stays DRAINING while 1 match active
         var draining = await h.MaintenanceService.StartDrainAsync(scheduled.Id, "admin_1");
         Assert.Equal("DRAINING", draining.Status);
         Assert.True(h.ServerState.LoginBlocked);
         Assert.True(h.ServerState.MatchmakingBlocked);
         Assert.True(h.CurrentSystemConfig.MaintenanceMode);
+        Assert.False(h.CurrentSystemConfig.EnableGachaSummons);
+        Assert.False(h.CurrentSystemConfig.EnableTopUpStore);
+        Assert.False(h.CurrentSystemConfig.EnableRankedQueue);
+        Assert.False(h.CurrentSystemConfig.EnableFriendlyMatches);
 
         // Match finishes -> scheduler tick transitions to MAINTENANCE_ACTIVE and force-logs-out players
         h.ActiveMatches.Clear();
@@ -307,12 +316,16 @@ public class FN29b_BalanceMaintenanceWorkflowTests
         var notifications = await h.GameNotifications.GetAllAsync();
         Assert.Equal(2, notifications.Count);
 
-        // Launch server -> reopens login & queue, clears maintenance mode
+        // Launch server -> reopens login & queue, clears maintenance mode, restores Gacha & Store
         var launched = await h.MaintenanceService.LaunchServerAsync(scheduled.Id, "admin_1");
         Assert.Equal("COMPLETED", launched.Status);
         Assert.False(h.ServerState.LoginBlocked);
         Assert.False(h.ServerState.MatchmakingBlocked);
         Assert.False(h.CurrentSystemConfig.MaintenanceMode);
+        Assert.True(h.CurrentSystemConfig.EnableGachaSummons);
+        Assert.True(h.CurrentSystemConfig.EnableTopUpStore);
+        Assert.True(h.CurrentSystemConfig.EnableRankedQueue);
+        Assert.True(h.CurrentSystemConfig.EnableFriendlyMatches);
     }
 
     [Fact]

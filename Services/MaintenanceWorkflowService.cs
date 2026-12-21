@@ -196,7 +196,7 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
         string actor = NormalizeActor(adminUsername);
         var now = DateTime.UtcNow;
 
-        // 1. Stop new logins, stop matchmaking queue entry & clear waiting queue
+        // 1. Stop new logins, stop matchmaking queue entry, clear waiting queue & pause all player services (Gacha, Store, Ranked, Friendly)
         _serverState.LoginBlocked = true;
         _serverState.MatchmakingBlocked = true;
         await _matchQueueService.ClearAllQueueAsync();
@@ -216,14 +216,21 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
         });
 
         await RecordAuditAsync("StartMaintenanceDrain", cycle.Id, cycle.Title, actor,
-            $"Blocked logins & matchmaking queue. Waiting up to {cycle.MaxDrainMinutes}m for active matches to finish.");
+            $"Blocked logins, matchmaking, Gacha & Store; cleared queue. Waiting up to {cycle.MaxDrainMinutes}m for active matches to finish.");
 
-        // 2. If zero matches are currently active, immediately force-logout players and enter MAINTENANCE_ACTIVE
+        // 2. If zero matches are currently active, immediately force-logout all players and enter MAINTENANCE_ACTIVE
         var liveMatches = await GetLiveMatchesAsync();
         if (liveMatches.Count == 0)
         {
             return await CompleteDrainAndKickPlayersAsync(cycle, forceStopMatches: false, actor: actor);
         }
+
+        // 3. While active matches finish, immediately kick idle players sitting in the Lobby (not in a match)
+        var idlePlayerIds = _presenceTracker.GetAllOnlineStatuses()
+            .Where(kv => !string.Equals(kv.Value, "in_match", StringComparison.OrdinalIgnoreCase))
+            .Select(kv => kv.Key)
+            .ToList();
+        await KickConnectedPlayerGroupsAsync(idlePlayerIds, cycle);
 
         return cycle;
     }
@@ -528,6 +535,11 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
         cycle.ForceStoppedMatchCount = forceStoppedCount;
         await _cycleRepo.UpdateAsync(cycle.Id, cycle);
 
+        // Immediately kick every connected player out of LobbyHub using both "SessionReplaced"
+        // (existing Unity Client force-logout handler) and "OnMaintenanceForceLogout"
+        var connectedPlayerIds = _presenceTracker.GetAllOnlineStatuses().Keys.ToList();
+        await KickConnectedPlayerGroupsAsync(connectedPlayerIds, cycle);
+
         await SafeBroadcastLobbyAsync("OnMaintenanceForceLogout", new
         {
             cycleId = cycle.Id,
@@ -537,9 +549,32 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
         });
 
         await RecordAuditAsync("EnterMaintenanceAndForceLogout", cycle.Id, cycle.Title, actor,
-            $"Entered MAINTENANCE_ACTIVE: force-logged-out {kickedPlayers} player account(s), force-stopped {forceStoppedCount} match(es).");
+            $"Entered MAINTENANCE_ACTIVE: force-logged-out {kickedPlayers} player account(s), notified {connectedPlayerIds.Count} live lobby connection(s), force-stopped {forceStoppedCount} match(es).");
 
         return cycle;
+    }
+
+    private async Task KickConnectedPlayerGroupsAsync(List<string> playerIds, MaintenanceCycle cycle)
+    {
+        foreach (var playerId in playerIds)
+        {
+            if (string.IsNullOrWhiteSpace(playerId)) continue;
+            try
+            {
+                // Unity Client listens to "SessionReplaced" to immediately log out and return to Login screen
+                await _lobbyHub.Clients.Group(playerId).SendAsync("SessionReplaced");
+                await _lobbyHub.Clients.Group(playerId).SendAsync("OnMaintenanceForceLogout", new
+                {
+                    cycleId = cycle.Id,
+                    title = cycle.Title,
+                    message = "Server is entering maintenance. You have been logged out."
+                });
+            }
+            catch
+            {
+                // Non-fatal: continue kicking remaining players
+            }
+        }
     }
 
     private async Task<List<MatchSession>> GetLiveMatchesAsync()
@@ -565,11 +600,12 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
             MaintenanceEstimatedEndUtc: estimatedEndUtc,
             MatchmakingMaxQueueSeconds: current.MatchmakingMaxQueueSeconds,
             MaxConcurrentMatches: current.MaxConcurrentMatches,
-            EnableRankedQueue: current.EnableRankedQueue,
-            EnableFriendlyMatches: current.EnableFriendlyMatches,
-            EnableGachaSummons: current.EnableGachaSummons,
-            EnableTopUpStore: current.EnableTopUpStore,
-            Rationale: maintenanceMode ? "Maintenance workflow activated" : "Maintenance workflow completed (Server Launched)"
+            // Pause all player-facing services during maintenance, and restore them on Service Restoration
+            EnableRankedQueue: !maintenanceMode,
+            EnableFriendlyMatches: !maintenanceMode,
+            EnableGachaSummons: !maintenanceMode,
+            EnableTopUpStore: !maintenanceMode,
+            Rationale: maintenanceMode ? "Maintenance workflow activated (all player services paused)" : "Maintenance workflow completed (all services restored)"
         ), actor, "Admin");
     }
 

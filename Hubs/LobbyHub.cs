@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using GameInventoryApi.DTOs;
+using GameInventoryApi.Models;
 using GameInventoryApi.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
@@ -18,6 +19,7 @@ public class LobbyHub : Hub
     private readonly MatchmakingService _matchmaker;
     private readonly IPlayerProfileService _profileService;
     private readonly IChatMessageService _chatService;
+    private readonly ServerState _serverState;
 
     public LobbyHub(
         IUserPresenceTracker presenceTracker,
@@ -26,7 +28,8 @@ public class LobbyHub : Hub
         IMatchSessionService matchService,
         MatchmakingService matchmaker,
         IPlayerProfileService profileService,
-        IChatMessageService chatService)
+        IChatMessageService chatService,
+        ServerState serverState)
     {
         _presenceTracker = presenceTracker;
         _friendshipService = friendshipService;
@@ -35,6 +38,7 @@ public class LobbyHub : Hub
         _matchmaker = matchmaker;
         _profileService = profileService;
         _chatService = chatService;
+        _serverState = serverState;
     }
 
     private static bool IsStaff(ClaimsPrincipal? user)
@@ -56,6 +60,14 @@ public class LobbyHub : Hub
             Console.WriteLine($"[LobbyHub] Staff connected: ConnectionId={Context.ConnectionId}, Role={Context.User?.FindFirst(ClaimTypes.Role)?.Value}. Sending {snapshot.Count} online players snapshot.");
             await Clients.Caller.SendAsync("OnOnlinePlayersSnapshot", snapshot);
             await base.OnConnectedAsync();
+            return;
+        }
+
+        // Prevent players from reconnecting to the lobby while server is in maintenance mode
+        if (_serverState.LoginBlocked)
+        {
+            await Clients.Caller.SendAsync("SessionReplaced");
+            Context.Abort();
             return;
         }
 

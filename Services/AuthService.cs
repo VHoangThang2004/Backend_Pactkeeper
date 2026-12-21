@@ -77,6 +77,11 @@ public class AuthService : IAuthService
 
         var isPlayer = string.Equals(AdminSecurityHelper.NormalizeRoleName(user.Role), "Player", StringComparison.OrdinalIgnoreCase);
 
+        if (isPlayer && _serverState.LoginBlocked)
+        {
+            return (null, 503, "Server is currently under maintenance. Please try again later.");
+        }
+
         if (user.IsBanned)
         {
             if (!isPlayer)

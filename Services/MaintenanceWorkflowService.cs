@@ -28,6 +28,8 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
     private readonly ServerState _serverState;
     private readonly ISystemConfigService _systemConfigService;
     private readonly IMatchSessionService _matchSessionService;
+    private readonly IMatchQueueService _matchQueueService;
+    private readonly IUserPresenceTracker _presenceTracker;
     private readonly IUserSessionService _userSessionService;
     private readonly IBalanceDraftService _draftService;
     private readonly IBalanceAnalyticsService _analyticsService;
@@ -42,6 +44,8 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
         ServerState serverState,
         ISystemConfigService systemConfigService,
         IMatchSessionService matchSessionService,
+        IMatchQueueService matchQueueService,
+        IUserPresenceTracker presenceTracker,
         IUserSessionService userSessionService,
         IBalanceDraftService draftService,
         IBalanceAnalyticsService analyticsService,
@@ -55,6 +59,8 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
         _serverState = serverState;
         _systemConfigService = systemConfigService;
         _matchSessionService = matchSessionService;
+        _matchQueueService = matchQueueService;
+        _presenceTracker = presenceTracker;
         _userSessionService = userSessionService;
         _draftService = draftService;
         _analyticsService = analyticsService;
@@ -71,6 +77,12 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
 
         var activeCycle = cycles.FirstOrDefault(c => ActiveCycleStatuses.Contains(c.Status));
         var activeMatches = await GetLiveMatchesAsync();
+        var waitingQueue = await _matchQueueService.GetWaitingPlayersAsync() ?? [];
+        var onlineStatuses = _presenceTracker.GetAllOnlineStatuses();
+        int inMatchPlayers = onlineStatuses.Values.Count(s => string.Equals(s, "in_match", StringComparison.OrdinalIgnoreCase));
+        int onlinePlayers = onlineStatuses.Count;
+        int inLobbyPlayers = Math.Max(0, onlinePlayers - inMatchPlayers);
+
         var sysConfig = await _systemConfigService.GetConfigAsync();
         var activeDraft = await _draftService.GetActiveDraftAsync();
         var version = await _versionService.GetVersionConfigAsync();
@@ -91,6 +103,14 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
             LoginBlocked = _serverState.LoginBlocked,
             MatchmakingBlocked = _serverState.MatchmakingBlocked,
             MaintenanceMode = sysConfig?.MaintenanceMode ?? false,
+            EnableRankedQueue = sysConfig?.EnableRankedQueue ?? true,
+            EnableFriendlyMatches = sysConfig?.EnableFriendlyMatches ?? true,
+            EnableGachaSummons = sysConfig?.EnableGachaSummons ?? true,
+            EnableTopUpStore = sysConfig?.EnableTopUpStore ?? true,
+            OnlinePlayersCount = onlinePlayers,
+            InLobbyPlayersCount = inLobbyPlayers,
+            InMatchPlayersCount = inMatchPlayers,
+            QueuedPlayersCount = waitingQueue.Count,
             ActiveMatchesCount = activeMatches.Count,
             RemainingDrainSeconds = remainingDrainSeconds,
             ActiveDraft = activeDraft,
@@ -176,9 +196,10 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
         string actor = NormalizeActor(adminUsername);
         var now = DateTime.UtcNow;
 
-        // 1. Stop new logins & stop matchmaking queue entry
+        // 1. Stop new logins, stop matchmaking queue entry & clear waiting queue
         _serverState.LoginBlocked = true;
         _serverState.MatchmakingBlocked = true;
+        await _matchQueueService.ClearAllQueueAsync();
         await SetSystemMaintenanceModeAsync(true, cycle.Title, cycle.NoticeMessage, now.AddMinutes(cycle.MaxDrainMinutes), actor);
 
         cycle.Status = "DRAINING";
@@ -223,6 +244,7 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
 
         _serverState.LoginBlocked = true;
         _serverState.MatchmakingBlocked = true;
+        await _matchQueueService.ClearAllQueueAsync();
         if (!cycle.DrainStartedAtUtc.HasValue)
         {
             cycle.DrainStartedAtUtc = now;
@@ -239,9 +261,9 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
         string? adminUsername)
     {
         if (dto == null) throw new ArgumentException("Publish patch payload is required.");
-        if (string.IsNullOrWhiteSpace(dto.TargetVersion))
+        if (dto.UpdateGameVersion && string.IsNullOrWhiteSpace(dto.TargetVersion))
         {
-            throw new ArgumentException("TargetVersion is required (e.g. 0.913).");
+            throw new ArgumentException("TargetVersion is required when updating game version (e.g. 0.914).");
         }
 
         var cycle = await _cycleRepo.GetByIdAsync(cycleId)
@@ -249,33 +271,40 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
 
         if (!string.Equals(cycle.Status, "MAINTENANCE_ACTIVE", StringComparison.OrdinalIgnoreCase))
         {
-            throw new InvalidOperationException("Patch can only be published while server is in MAINTENANCE_ACTIVE (0 active matches & players logged out).");
+            throw new InvalidOperationException("Action can only be completed while server is in MAINTENANCE_ACTIVE (0 active matches & players logged out).");
         }
 
         if (cycle.PatchPublished)
         {
-            throw new InvalidOperationException("A patch has already been published for this maintenance cycle.");
+            throw new InvalidOperationException("Maintenance completion has already been published for this cycle.");
         }
 
         string actor = NormalizeActor(adminUsername);
-        string targetVersion = dto.TargetVersion.Trim();
+        var previousVersionCfg = await _versionService.GetVersionConfigAsync();
+        string targetVersion = dto.UpdateGameVersion
+            ? dto.TargetVersion.Trim()
+            : previousVersionCfg.LatestVersion;
         string downloadUrl = (dto.DownloadUrl ?? string.Empty).Trim();
         string patchNotes = (dto.PatchNotes ?? string.Empty).Trim();
 
-        var previousVersionCfg = await _versionService.GetVersionConfigAsync();
-
-        // 1. Freeze & archive BalanceVersionSnapshot of the closing version BEFORE applying new stats
-        var archivedSnapshot = await _analyticsService.CreateSnapshotAsync(new CreateBalanceSnapshotDto
+        // 1. Optionally archive previous version balance snapshot
+        BalanceSnapshotDetailDto? archivedSnapshot = null;
+        if (dto.UpdateGameVersion || dto.ResetBalanceBaseline)
         {
-            PatchVersion = previousVersionCfg.LatestVersion,
-            Label = $"v{previousVersionCfg.LatestVersion} Pre-Patch Archive (before v{targetVersion})",
-            PatchNotes = $"Automatically archived during maintenance cycle {cycle.Id} prior to publishing v{targetVersion}.",
-            TriggerType = "PRE_RELEASE",
-            SinceLastUpdate = true,
-            ResetBalanceBaseline = false
-        }, actor);
+            archivedSnapshot = await _analyticsService.CreateSnapshotAsync(new CreateBalanceSnapshotDto
+            {
+                PatchVersion = previousVersionCfg.LatestVersion,
+                Label = dto.UpdateGameVersion
+                    ? $"v{previousVersionCfg.LatestVersion} Pre-Patch Archive (before v{targetVersion})"
+                    : $"v{previousVersionCfg.LatestVersion} Maintenance Checkpoint",
+                PatchNotes = $"Archived during maintenance cycle {cycle.Id}.",
+                TriggerType = "PRE_RELEASE",
+                SinceLastUpdate = true,
+                ResetBalanceBaseline = !dto.UpdateGameVersion && dto.ResetBalanceBaseline
+            }, actor);
+        }
 
-        // 2. Atomically apply staged BalancePatchDraft to live Unit/Weapon/Trinket definitions (if requested)
+        // 2. Apply active staged draft if present and requested
         int appliedDraftItems = 0;
         if (dto.ApplyActiveDraft)
         {
@@ -287,15 +316,23 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
             }
         }
 
-        // 3. Bump GameVersionConfig with MANDATORY update policy (MinSupportedVersion == LatestVersion)
-        // and reset BalanceWindowStartUtc = UtcNow so post-update matches are measured cleanly.
-        var updatedVersion = await _versionService.UpdateVersionConfigAsync(new UpdateGameVersionDto
+        // 3. Either bump GameVersionConfig (Mode A: mandatory update Min = Latest)
+        //    or preserve current version (Mode B: Maintenance Only, no forced client download)
+        GameVersionDto updatedVersion;
+        if (dto.UpdateGameVersion)
         {
-            LatestVersion = targetVersion,
-            MinSupportedVersion = targetVersion,
-            DownloadUrl = string.IsNullOrWhiteSpace(downloadUrl) ? previousVersionCfg.DownloadUrl : downloadUrl,
-            PatchNotes = patchNotes
-        }, actor);
+            updatedVersion = await _versionService.UpdateVersionConfigAsync(new UpdateGameVersionDto
+            {
+                LatestVersion = targetVersion,
+                MinSupportedVersion = targetVersion,
+                DownloadUrl = string.IsNullOrWhiteSpace(downloadUrl) ? previousVersionCfg.DownloadUrl : downloadUrl,
+                PatchNotes = patchNotes
+            }, actor);
+        }
+        else
+        {
+            updatedVersion = await _versionService.GetVersionConfigAsync();
+        }
 
         // 4. Optional idempotent server-wide maintenance compensation (Gems / Gold)
         int compensationRecipients = 0;
@@ -319,18 +356,20 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
             cycle.CompensationRecipientCount = compensationRecipients;
         }
 
-        // 5. Publish detailed Patch Notes & Compensation announcement to all players
+        // 5. Broadcast post-maintenance announcement / patch notes to all players
         string announcementTitle = string.IsNullOrWhiteSpace(dto.AnnouncementTitle)
-            ? $"Patch v{targetVersion} Update Notes"
+            ? (dto.UpdateGameVersion ? $"Patch v{targetVersion} Update Notes" : "Maintenance Completed")
             : dto.AnnouncementTitle.Trim();
 
         string giftSummary = compensationRecipients > 0
             ? $"\n\nMaintenance Compensation: {(compGems > 0 ? $"{compGems} Gems" : "")}{(compGems > 0 && compGold > 0 ? " + " : "")}{(compGold > 0 ? $"{compGold} Gold" : "")} delivered to all players."
             : string.Empty;
 
-        string announcementBody = (string.IsNullOrWhiteSpace(patchNotes)
+        string defaultBody = dto.UpdateGameVersion
             ? $"PactKeeper has been updated to v{targetVersion}. Please download the latest build to continue playing."
-            : patchNotes) + giftSummary;
+            : "Scheduled server maintenance has completed. Thank you for your patience!";
+
+        string announcementBody = (string.IsNullOrWhiteSpace(patchNotes) ? defaultBody : patchNotes) + giftSummary;
 
         await _gameNotificationService.CreateGameNotificationAsync(
             playerId: null,
@@ -345,14 +384,20 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
         cycle.TargetVersion = targetVersion;
         cycle.DownloadUrl = updatedVersion.DownloadUrl;
         cycle.PatchNotes = patchNotes;
-        cycle.ArchivedSnapshotId = archivedSnapshot.Id;
+        cycle.ArchivedSnapshotId = archivedSnapshot?.Id;
         cycle.AppliedDraftItemCount = appliedDraftItems;
         cycle.PublishedBy = actor;
         cycle.PublishedAtUtc = now;
         await _cycleRepo.UpdateAsync(cycle.Id, cycle);
 
-        await RecordAuditAsync("PublishPatchInMaintenance", cycle.Id, $"v{targetVersion}", actor,
-            $"Archived v{previousVersionCfg.LatestVersion} snapshot ({archivedSnapshot.Id}), applied {appliedDraftItems} draft item(s), enforced mandatory v{targetVersion} (Min=Latest), gifted {compensationRecipients} player(s).");
+        await RecordAuditAsync(
+            dto.UpdateGameVersion ? "PublishPatchInMaintenance" : "CompleteMaintenanceNoVersionBump",
+            cycle.Id,
+            dto.UpdateGameVersion ? $"v{targetVersion}" : $"Maintenance (v{targetVersion})",
+            actor,
+            dto.UpdateGameVersion
+                ? $"Archived v{previousVersionCfg.LatestVersion} snapshot ({archivedSnapshot?.Id}), applied {appliedDraftItems} draft item(s), enforced mandatory v{targetVersion}, gifted {compensationRecipients} player(s)."
+                : $"Completed maintenance without version bump (kept v{targetVersion}), resetBaseline={dto.ResetBalanceBaseline}, gifted {compensationRecipients} player(s).");
 
         return new PublishMaintenancePatchResultDto
         {

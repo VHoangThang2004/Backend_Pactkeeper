@@ -4,6 +4,7 @@ using GameInventoryApi.Models;
 using GameInventoryApi.Services;
 using GameInventoryApi.Tests.Infrastructure;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Options;
 using Moq;
 
 namespace GameInventoryApi.Tests.Unit;
@@ -29,6 +30,8 @@ public class FN29b_BalanceMaintenanceWorkflowTests
         public ServerState ServerState { get; } = new();
         public SystemConfig CurrentSystemConfig { get; set; } = new();
         public List<MatchSession> ActiveMatches { get; set; } = [];
+        public List<MatchQueueEntry> WaitingQueue { get; set; } = [];
+        public UserPresenceTracker PresenceTracker { get; } = new();
 
         public GameVersionService VersionService { get; }
         public BalanceAnalyticsService AnalyticsService { get; }
@@ -36,6 +39,7 @@ public class FN29b_BalanceMaintenanceWorkflowTests
         public UserSessionService UserSessionService { get; }
         public MaintenanceWorkflowService MaintenanceService { get; }
         public Mock<IMatchSessionService> MatchSessionMock { get; } = new();
+        public Mock<IMatchQueueService> MatchQueueMock { get; } = new();
 
         public Harness()
         {
@@ -92,6 +96,8 @@ public class FN29b_BalanceMaintenanceWorkflowTests
 
             MatchSessionMock.Setup(m => m.GetAllAsync()).ReturnsAsync(() => ActiveMatches);
             MatchSessionMock.Setup(m => m.EndAllMatchesAsync()).Callback(() => ActiveMatches.Clear()).Returns(Task.CompletedTask);
+            MatchQueueMock.Setup(q => q.GetWaitingPlayersAsync()).ReturnsAsync(() => WaitingQueue);
+            MatchQueueMock.Setup(q => q.ClearAllQueueAsync()).Callback(() => WaitingQueue.Clear()).Returns(Task.CompletedTask);
 
             var notifService = new GameNotificationService(GameNotifications);
 
@@ -110,6 +116,8 @@ public class FN29b_BalanceMaintenanceWorkflowTests
                 ServerState,
                 sysConfigMock.Object,
                 MatchSessionMock.Object,
+                MatchQueueMock.Object,
+                PresenceTracker,
                 UserSessionService,
                 DraftService,
                 AnalyticsService,
@@ -305,5 +313,112 @@ public class FN29b_BalanceMaintenanceWorkflowTests
         Assert.False(h.ServerState.LoginBlocked);
         Assert.False(h.ServerState.MatchmakingBlocked);
         Assert.False(h.CurrentSystemConfig.MaintenanceMode);
+    }
+
+    [Fact]
+    public async Task MaintenanceMode_ClearsQueue_TracksLiveCounters_AndSupportsNoVersionBumpMode()
+    {
+        var h = new Harness();
+
+        // Simulate 2 online players (1 in match, 1 in lobby) + 1 queued player
+        h.PresenceTracker.AddConnection("p1", "conn-1");
+        h.PresenceTracker.SetInMatch("p1", true);
+        h.PresenceTracker.AddConnection("p2", "conn-2");
+        h.WaitingQueue.Add(new MatchQueueEntry { PlayerId = "p2", Mode = "pvp" });
+
+        var beforeStatus = await h.MaintenanceService.GetCurrentStatusAsync();
+        Assert.Equal(2, beforeStatus.OnlinePlayersCount);
+        Assert.Equal(1, beforeStatus.InMatchPlayersCount);
+        Assert.Equal(1, beforeStatus.InLobbyPlayersCount);
+        Assert.Equal(1, beforeStatus.QueuedPlayersCount);
+
+        var scheduled = await h.MaintenanceService.ScheduleMaintenanceAsync(new ScheduleMaintenanceDto
+        {
+            Title = "Routine Server Maintenance",
+            NoticeMessage = "No client update required.",
+            ScheduledStartUtc = DateTime.UtcNow.AddMinutes(5),
+            MaxDrainMinutes = 60,
+            BroadcastAdvanceNotice = false
+        }, "admin_1");
+
+        // Start drain -> clears queue immediately and enters MAINTENANCE_ACTIVE since 0 active matches
+        var started = await h.MaintenanceService.StartDrainAsync(scheduled.Id, "admin_1");
+        Assert.Equal("MAINTENANCE_ACTIVE", started.Status);
+        Assert.Empty(h.WaitingQueue);
+        h.MatchQueueMock.Verify(q => q.ClearAllQueueAsync(), Times.Once);
+
+        string initialVersion = (await h.VersionService.GetVersionConfigAsync()).LatestVersion;
+
+        // Complete maintenance WITHOUT bumping version (Mode B)
+        var result = await h.MaintenanceService.PublishPatchDuringMaintenanceAsync(scheduled.Id, new PublishMaintenancePatchDto
+        {
+            UpdateGameVersion = false,
+            ResetBalanceBaseline = false,
+            PatchNotes = "Completed routine DB cleanup and server restart.",
+            CompensationGems = 100,
+            CompensationGold = 0
+        }, "admin_1");
+
+        Assert.Equal(initialVersion, result.GameVersion.LatestVersion);
+        Assert.Null(result.ArchivedSnapshot);
+        Assert.Equal(2, result.CompensationRecipients);
+
+        var notifications = await h.GameNotifications.GetAllAsync();
+        Assert.Single(notifications);
+        Assert.Contains("100 Gems", notifications[0].Message);
+    }
+
+    [Fact]
+    public async Task PasswordLogin_BlocksPlayersDuringMaintenance_ButAllowsAdmin()
+    {
+        var h = new Harness();
+        h.ServerState.LoginBlocked = true;
+
+        var rolesRepo = new InMemoryMongoRepository<AdminRoleDefinition>(AdminSecurityHelper.GetDefaultRoleDefinitions());
+        var loginHistoryRepo = new InMemoryMongoRepository<AdminLoginHistory>();
+        var jwtOpts = Options.Create(new JwtSettings
+        {
+            SecretKey = BackendTestServerFactory.TestJwtSecret,
+            Issuer = BackendTestServerFactory.TestJwtIssuer,
+            Audience = BackendTestServerFactory.TestJwtAudience,
+            ExpiryInMinutes = 60
+        });
+
+        await h.Users.CreateAsync(new User
+        {
+            Username = "pw_player",
+            PasswordHash = AdminSecurityHelper.HashPassword("Secret123!"),
+            HasPassword = true,
+            Role = "Player",
+            AccountStatus = "ACTIVE"
+        });
+        await h.Users.CreateAsync(new User
+        {
+            Username = "pw_admin",
+            PasswordHash = AdminSecurityHelper.HashPassword("Admin123!"),
+            HasPassword = true,
+            Role = "Admin",
+            AccountStatus = "ACTIVE"
+        });
+
+        var authService = new AuthService(
+            h.Users,
+            h.Profiles,
+            rolesRepo,
+            h.AuditLogs,
+            loginHistoryRepo,
+            h.UserSessionService,
+            jwtOpts,
+            h.ServerState);
+
+        var (playerResp, playerCode, _) = await authService.LoginWithContextAsync(
+            new LoginDto("pw_player", "Secret123!"), "127.0.0.1", "Test");
+        Assert.Null(playerResp);
+        Assert.Equal(503, playerCode);
+
+        var (adminResp, adminCode, _) = await authService.LoginWithContextAsync(
+            new LoginDto("pw_admin", "Admin123!"), "127.0.0.1", "Test");
+        Assert.NotNull(adminResp);
+        Assert.Equal(200, adminCode);
     }
 }

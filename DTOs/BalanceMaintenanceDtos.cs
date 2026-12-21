@@ -26,6 +26,18 @@ public class ScheduleMaintenanceDto
 
 public class PublishMaintenancePatchDto
 {
+    /// <summary>
+    /// True = Maintenance WITH new version release (enforces Min = Latest).
+    /// False = Maintenance ONLY (keeps current version, no forced client download).
+    /// </summary>
+    public bool UpdateGameVersion { get; set; } = true;
+
+    /// <summary>
+    /// Used only when UpdateGameVersion == false: optionally archive current balance snapshot
+    /// and reset Flow 5 balance baseline if stats were tuned during maintenance.
+    /// </summary>
+    public bool ResetBalanceBaseline { get; set; } = false;
+
     public string TargetVersion { get; set; } = string.Empty;
     public string DownloadUrl { get; set; } = string.Empty;
     public string PatchNotes { get; set; } = string.Empty;
@@ -42,7 +54,20 @@ public class MaintenanceStatusResponseDto
     public bool LoginBlocked { get; set; }
     public bool MatchmakingBlocked { get; set; }
     public bool MaintenanceMode { get; set; }
+
+    // Live operational service flags
+    public bool EnableRankedQueue { get; set; } = true;
+    public bool EnableFriendlyMatches { get; set; } = true;
+    public bool EnableGachaSummons { get; set; } = true;
+    public bool EnableTopUpStore { get; set; } = true;
+
+    // Live player & match counters
+    public int OnlinePlayersCount { get; set; }
+    public int InLobbyPlayersCount { get; set; }
+    public int InMatchPlayersCount { get; set; }
+    public int QueuedPlayersCount { get; set; }
     public int ActiveMatchesCount { get; set; }
+
     public int? RemainingDrainSeconds { get; set; }
     public BalancePatchDraft? ActiveDraft { get; set; }
     public string CurrentVersion { get; set; } = string.Empty;

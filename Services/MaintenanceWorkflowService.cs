@@ -508,6 +508,15 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
                 await CompleteDrainAndKickPlayersAsync(active, forceStopMatches: true, actor: "MaintenanceScheduler");
             }
         }
+        else if (string.Equals(active.Status, "MAINTENANCE_ACTIVE", StringComparison.OrdinalIgnoreCase))
+        {
+            // Continuously enforce 0 players in Lobby while server is in Maintenance Mode
+            var strayPlayers = _presenceTracker.GetAllOnlineStatuses().Keys.ToList();
+            if (strayPlayers.Count > 0)
+            {
+                await KickConnectedPlayerGroupsAsync(strayPlayers, active);
+            }
+        }
     }
 
     private async Task<MaintenanceCycle> CompleteDrainAndKickPlayersAsync(
@@ -536,9 +545,10 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
         await _cycleRepo.UpdateAsync(cycle.Id, cycle);
 
         // Immediately kick every connected player out of LobbyHub using both "SessionReplaced"
-        // (existing Unity Client force-logout handler) and "OnMaintenanceForceLogout"
+        // (existing Unity Client force-logout handler) and server-side Context.Abort()
         var connectedPlayerIds = _presenceTracker.GetAllOnlineStatuses().Keys.ToList();
         await KickConnectedPlayerGroupsAsync(connectedPlayerIds, cycle);
+        _presenceTracker.ForceDisconnectAllPlayers();
 
         await SafeBroadcastLobbyAsync("OnMaintenanceForceLogout", new
         {
@@ -573,6 +583,27 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
             catch
             {
                 // Non-fatal: continue kicking remaining players
+            }
+        }
+
+        if (playerIds.Count > 0)
+        {
+            // Brief flush delay so clients receive the SignalR logout event before server terminates the WebSocket
+            await Task.Delay(150);
+            foreach (var playerId in playerIds)
+            {
+                if (string.IsNullOrWhiteSpace(playerId)) continue;
+                _presenceTracker.ForceDisconnectPlayer(playerId);
+                try
+                {
+                    await _lobbyHub.Clients.Group(LobbyHub.AdminsGroup).SendAsync(
+                        "OnPlayerPresenceChanged",
+                        new FriendPresenceUpdateDto(playerId, IsOnline: false, Status: "offline"));
+                }
+                catch
+                {
+                    // Non-fatal
+                }
             }
         }
     }

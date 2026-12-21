@@ -9,4 +9,7 @@ public interface IUserPresenceTracker
     bool IsInMatch(string playerId);
     string GetStatus(string playerId);
     IReadOnlyDictionary<string, string> GetAllOnlineStatuses();
+    void RegisterAbortHandler(string connectionId, System.Action abortAction);
+    int ForceDisconnectPlayer(string playerId);
+    int ForceDisconnectAllPlayers();
 }

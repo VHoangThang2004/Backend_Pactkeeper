@@ -6,6 +6,15 @@ public class UserPresenceTracker : IUserPresenceTracker
 {
     private readonly ConcurrentDictionary<string, HashSet<string>> _onlineUsers = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, bool> _inMatchUsers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, System.Action> _abortHandlers = new(StringComparer.OrdinalIgnoreCase);
+
+    public void RegisterAbortHandler(string connectionId, System.Action abortAction)
+    {
+        if (!string.IsNullOrWhiteSpace(connectionId))
+        {
+            _abortHandlers[connectionId] = abortAction;
+        }
+    }
 
     public bool AddConnection(string playerId, string connectionId)
     {
@@ -25,6 +34,7 @@ public class UserPresenceTracker : IUserPresenceTracker
 
     public bool RemoveConnection(string playerId, string connectionId)
     {
+        _abortHandlers.TryRemove(connectionId, out _);
         lock (_onlineUsers)
         {
             if (_onlineUsers.TryGetValue(playerId, out var connections))
@@ -74,5 +84,52 @@ public class UserPresenceTracker : IUserPresenceTracker
             }
             return snapshot;
         }
+    }
+
+    public int ForceDisconnectPlayer(string playerId)
+    {
+        List<string> connectionIds = [];
+        lock (_onlineUsers)
+        {
+            if (_onlineUsers.TryRemove(playerId, out var connections))
+            {
+                connectionIds.AddRange(connections);
+            }
+            _inMatchUsers.TryRemove(playerId, out _);
+        }
+
+        int aborted = 0;
+        foreach (var connId in connectionIds)
+        {
+            if (_abortHandlers.TryRemove(connId, out var abort))
+            {
+                try
+                {
+                    abort();
+                    aborted++;
+                }
+                catch
+                {
+                    // Ignore already-closed connection
+                }
+            }
+        }
+        return aborted;
+    }
+
+    public int ForceDisconnectAllPlayers()
+    {
+        List<string> allPlayerIds;
+        lock (_onlineUsers)
+        {
+            allPlayerIds = _onlineUsers.Keys.ToList();
+        }
+
+        int totalAborted = 0;
+        foreach (var playerId in allPlayerIds)
+        {
+            totalAborted += ForceDisconnectPlayer(playerId);
+        }
+        return totalAborted;
     }
 }

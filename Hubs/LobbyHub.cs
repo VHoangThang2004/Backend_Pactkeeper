@@ -80,6 +80,8 @@ public class LobbyHub : Hub
         if (!string.IsNullOrEmpty(playerId))
         {
             await Groups.AddToGroupAsync(Context.ConnectionId, playerId);
+            var hubContext = Context;
+            _presenceTracker.RegisterAbortHandler(Context.ConnectionId, () => hubContext.Abort());
 
             if (_presenceTracker.AddConnection(playerId, Context.ConnectionId))
             {

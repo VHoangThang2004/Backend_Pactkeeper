@@ -53,7 +53,8 @@ public class GameVersionService : IGameVersionService
         var now = DateTime.UtcNow;
         string actor = string.IsNullOrWhiteSpace(adminUsername) ? "Admin" : adminUsername;
         string nextVersion = dto.LatestVersion.Trim();
-        string minSupported = dto.MinSupportedVersion.Trim();
+        // Mandatory update policy (Flow 5 Stage 6): players must always play the latest published build.
+        string minSupported = nextVersion;
         string downloadUrl = dto.DownloadUrl ?? string.Empty;
         string patchNotes = dto.PatchNotes ?? string.Empty;
 

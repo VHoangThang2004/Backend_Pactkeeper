@@ -76,6 +76,8 @@ public sealed class BackendTestServerFactory : IDisposable
     public InMemoryMongoRepository<MatchUnitTelemetry> Telemetry { get; } = new();
     public InMemoryMongoRepository<MatchHistory> MatchHistories { get; } = new();
     public InMemoryMongoRepository<BalanceVersionSnapshot> BalanceSnapshots { get; } = new();
+    public InMemoryMongoRepository<BalancePatchDraft> BalanceDrafts { get; } = new();
+    public InMemoryMongoRepository<MaintenanceCycle> MaintenanceCycles { get; } = new();
     public InMemoryMongoRepository<GameVersionConfig> GameVersions { get; } = new();
 
     public ServerState ServerState { get; } = new();
@@ -184,6 +186,8 @@ public sealed class BackendTestServerFactory : IDisposable
                 services.AddSingleton<IMongoRepository<MatchUnitTelemetry>>(Telemetry);
                 services.AddSingleton<IMongoRepository<MatchHistory>>(MatchHistories);
                 services.AddSingleton<IMongoRepository<BalanceVersionSnapshot>>(BalanceSnapshots);
+                services.AddSingleton<IMongoRepository<BalancePatchDraft>>(BalanceDrafts);
+                services.AddSingleton<IMongoRepository<MaintenanceCycle>>(MaintenanceCycles);
                 services.AddSingleton<IMongoRepository<GameVersionConfig>>(GameVersions);
 
                 // Real RBAC & Auth infrastructure (backed by in-memory Users + AdminRoles)
@@ -224,6 +228,8 @@ public sealed class BackendTestServerFactory : IDisposable
                 services.AddScoped<IMatchHistoryService, MatchHistoryService>();
                 services.AddScoped<IGameVersionService, GameVersionService>();
                 services.AddScoped<IBalanceAnalyticsService, BalanceAnalyticsService>();
+                services.AddScoped<IBalanceDraftService, BalanceDraftService>();
+                services.AddScoped<IMaintenanceWorkflowService, MaintenanceWorkflowService>();
                 services.AddScoped<IGoogleAuthService, GoogleAuthService>();
                 services.AddHttpClient<ISteamAuthService, SteamAuthService>();
 

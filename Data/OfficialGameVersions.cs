@@ -9,7 +9,7 @@ namespace GameInventoryApi.Data;
 public static class OfficialGameVersions
 {
     public const string LatestOfficialVersion = "0.912";
-    public const string DefaultMinSupportedVersion = "0.901";
+    public const string DefaultMinSupportedVersion = LatestOfficialVersion;
 
     private static DateTime VnDateToUtc(int year, int month, int day)
         => new DateTime(year, month, day, 0, 0, 0, DateTimeKind.Utc).AddHours(-7);

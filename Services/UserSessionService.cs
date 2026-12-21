@@ -46,4 +46,30 @@ public sealed class UserSessionService(IMongoRepository<User> userRepository) : 
             Builders<User>.Update.Inc(user => user.TokenVersion, 1));
         return revoked != null;
     }
+
+    public async Task<int> RevokeAllPlayerSessionsAsync()
+    {
+        // Only revoke Player accounts so Admin / Moderator / Technical Support / Server sessions remain active during maintenance.
+        var allUsers = await _userRepository.GetAllAsync();
+        var players = allUsers
+            .Where(u => string.Equals(u.Role, "Player", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        int revokedCount = 0;
+        var update = Builders<User>.Update.Inc(user => user.TokenVersion, 1);
+
+        foreach (var player in players)
+        {
+            if (string.IsNullOrEmpty(player.Id)) continue;
+            var updated = await _userRepository.FindOneAndUpdateAsync(
+                u => u.Id == player.Id,
+                update);
+            if (updated != null)
+            {
+                revokedCount++;
+            }
+        }
+
+        return revokedCount;
+    }
 }

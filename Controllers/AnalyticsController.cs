@@ -12,10 +12,14 @@ namespace GameInventoryApi.Controllers;
 public class AnalyticsController : ControllerBase
 {
     private readonly IBalanceAnalyticsService _analyticsService;
+    private readonly IBalanceDraftService _draftService;
 
-    public AnalyticsController(IBalanceAnalyticsService analyticsService)
+    public AnalyticsController(
+        IBalanceAnalyticsService analyticsService,
+        IBalanceDraftService draftService)
     {
         _analyticsService = analyticsService;
+        _draftService = draftService;
     }
 
     /// <summary>
@@ -155,6 +159,98 @@ public class AnalyticsController : ControllerBase
         }
 
         return Ok(comparison);
+    }
+
+    /// <summary>
+    /// GET /api/analytics/balance/drafts/active
+    /// Returns the currently active staged balance patch draft (not live yet), or null if none exists.
+    /// </summary>
+    [HttpGet("balance/drafts/active")]
+    [RequirePermission("balance.view", "balance.manage")]
+    public async Task<ActionResult<BalancePatchDraft?>> GetActiveBalanceDraft()
+    {
+        var draft = await _draftService.GetActiveDraftAsync();
+        return Ok(draft);
+    }
+
+    /// <summary>
+    /// GET /api/analytics/balance/drafts/history
+    /// Lists recent balance patch drafts (DRAFT / APPLIED / DISCARDED).
+    /// </summary>
+    [HttpGet("balance/drafts/history")]
+    [RequirePermission("balance.view", "balance.manage")]
+    public async Task<ActionResult<List<BalancePatchDraft>>> GetBalanceDraftHistory()
+    {
+        var history = await _draftService.GetDraftHistoryAsync();
+        return Ok(history);
+    }
+
+    /// <summary>
+    /// POST /api/analytics/balance/drafts/items
+    /// Stages or updates a unit/weapon/trinket stat adjustment in the active balance draft (never mutates live DB).
+    /// </summary>
+    [HttpPost("balance/drafts/items")]
+    [RequirePermission("balance.manage")]
+    public async Task<IActionResult> UpsertBalanceDraftItem([FromBody] UpsertBalanceDraftItemDto dto)
+    {
+        var adminUsername = User.Identity?.Name
+            ?? User.FindFirst(System.Security.Claims.ClaimTypes.Name)?.Value
+            ?? User.FindFirst("unique_name")?.Value
+            ?? "Admin";
+
+        try
+        {
+            var draft = await _draftService.UpsertDraftItemAsync(dto, adminUsername);
+            return Ok(draft);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// DELETE /api/analytics/balance/drafts/{draftId}/items/{itemId}
+    /// Removes a single staged item from the active draft.
+    /// </summary>
+    [HttpDelete("balance/drafts/{draftId}/items/{itemId}")]
+    [RequirePermission("balance.manage")]
+    public async Task<IActionResult> RemoveBalanceDraftItem(string draftId, string itemId)
+    {
+        var adminUsername = User.Identity?.Name
+            ?? User.FindFirst(System.Security.Claims.ClaimTypes.Name)?.Value
+            ?? User.FindFirst("unique_name")?.Value
+            ?? "Admin";
+
+        var updated = await _draftService.RemoveDraftItemAsync(draftId, itemId, adminUsername);
+        if (updated == null) return NotFound(new { message = "balance_draft_not_found" });
+        return Ok(updated);
+    }
+
+    /// <summary>
+    /// DELETE /api/analytics/balance/drafts/{draftId}
+    /// Discards the active balance draft without affecting live definitions.
+    /// </summary>
+    [HttpDelete("balance/drafts/{draftId}")]
+    [RequirePermission("balance.manage")]
+    public async Task<IActionResult> DiscardBalanceDraft(string draftId)
+    {
+        var adminUsername = User.Identity?.Name
+            ?? User.FindFirst(System.Security.Claims.ClaimTypes.Name)?.Value
+            ?? User.FindFirst("unique_name")?.Value
+            ?? "Admin";
+
+        var discarded = await _draftService.DiscardDraftAsync(draftId, adminUsername);
+        if (discarded == null) return NotFound(new { message = "balance_draft_not_found" });
+        return Ok(discarded);
     }
 
     /// <summary>

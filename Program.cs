@@ -72,6 +72,12 @@ builder.Services.AddScoped<IMongoRepository<MatchUnitTelemetry>>(sp =>
 builder.Services.AddScoped<IMongoRepository<BalanceVersionSnapshot>>(sp =>
     new MongoRepository<BalanceVersionSnapshot>(sp.GetRequiredService<IMongoDatabase>(), "BalanceVersionSnapshots"));
 
+builder.Services.AddScoped<IMongoRepository<BalancePatchDraft>>(sp =>
+    new MongoRepository<BalancePatchDraft>(sp.GetRequiredService<IMongoDatabase>(), "BalancePatchDrafts"));
+
+builder.Services.AddScoped<IMongoRepository<MaintenanceCycle>>(sp =>
+    new MongoRepository<MaintenanceCycle>(sp.GetRequiredService<IMongoDatabase>(), "MaintenanceCycles"));
+
 builder.Services.AddScoped<IMongoRepository<GameVersionConfig>>(sp =>
     new MongoRepository<GameVersionConfig>(sp.GetRequiredService<IMongoDatabase>(), "GameVersionConfigs"));
 
@@ -190,6 +196,9 @@ builder.Services.AddHttpClient<ISteamAuthService, SteamAuthService>();
 builder.Services.Configure<GoogleSettings>(builder.Configuration.GetSection("GoogleSettings"));
 builder.Services.AddScoped<IGoogleAuthService, GoogleAuthService>();
 builder.Services.AddScoped<IBalanceAnalyticsService, BalanceAnalyticsService>();
+builder.Services.AddScoped<IBalanceDraftService, BalanceDraftService>();
+builder.Services.AddScoped<IMaintenanceWorkflowService, MaintenanceWorkflowService>();
+builder.Services.AddHostedService<MaintenanceSchedulerService>();
 builder.Services.AddScoped<IGameVersionService, GameVersionService>();
 builder.Services.AddScoped<ISystemConfigService, SystemConfigService>();
 builder.Services.AddScoped<IMongoRepository<GameEventConfig>>(sp =>

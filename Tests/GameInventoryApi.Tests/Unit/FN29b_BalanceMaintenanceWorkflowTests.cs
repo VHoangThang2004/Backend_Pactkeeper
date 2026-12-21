@@ -1,0 +1,309 @@
+using GameInventoryApi.DTOs;
+using GameInventoryApi.Hubs;
+using GameInventoryApi.Models;
+using GameInventoryApi.Services;
+using GameInventoryApi.Tests.Infrastructure;
+using Microsoft.AspNetCore.SignalR;
+using Moq;
+
+namespace GameInventoryApi.Tests.Unit;
+
+public class FN29b_BalanceMaintenanceWorkflowTests
+{
+    private sealed class Harness
+    {
+        public InMemoryMongoRepository<UnitDefinition> Units { get; } = new();
+        public InMemoryMongoRepository<WeaponDefinition> Weapons { get; } = new();
+        public InMemoryMongoRepository<TrinketDefinition> Trinkets { get; } = new();
+        public InMemoryMongoRepository<BalancePatchDraft> Drafts { get; } = new();
+        public InMemoryMongoRepository<MaintenanceCycle> Cycles { get; } = new();
+        public InMemoryMongoRepository<GameVersionConfig> Versions { get; } = new();
+        public InMemoryMongoRepository<BalanceVersionSnapshot> Snapshots { get; } = new();
+        public InMemoryMongoRepository<MatchUnitTelemetry> Telemetry { get; } = new();
+        public InMemoryMongoRepository<MatchHistory> MatchHistories { get; } = new();
+        public InMemoryMongoRepository<User> Users { get; } = new();
+        public InMemoryMongoRepository<PlayerProfile> Profiles { get; } = new();
+        public InMemoryMongoRepository<GameNotification> GameNotifications { get; } = new();
+        public InMemoryMongoRepository<AdminAuditLog> AuditLogs { get; } = new();
+
+        public ServerState ServerState { get; } = new();
+        public SystemConfig CurrentSystemConfig { get; set; } = new();
+        public List<MatchSession> ActiveMatches { get; set; } = [];
+
+        public GameVersionService VersionService { get; }
+        public BalanceAnalyticsService AnalyticsService { get; }
+        public BalanceDraftService DraftService { get; }
+        public UserSessionService UserSessionService { get; }
+        public MaintenanceWorkflowService MaintenanceService { get; }
+        public Mock<IMatchSessionService> MatchSessionMock { get; } = new();
+
+        public Harness()
+        {
+            Units.CreateAsync(new UnitDefinition
+            {
+                UId = 101,
+                UnitName = "Slayer",
+                StatsByGrade =
+                [
+                    new UnitGradeStats { Grade = 1, MaxHP = 300, Speed = 10, MaxSkillPoint = 4, DamageMultiplier = 100, DamageReduction = 0 }
+                ]
+            }).GetAwaiter().GetResult();
+
+            Users.CreateAsync(new User { Username = "player_a", Role = "Player", TokenVersion = 1 }).GetAwaiter().GetResult();
+            Users.CreateAsync(new User { Username = "player_b", Role = "Player", TokenVersion = 3 }).GetAwaiter().GetResult();
+            Users.CreateAsync(new User { Username = "admin_1", Role = "Admin", TokenVersion = 2 }).GetAwaiter().GetResult();
+            Users.CreateAsync(new User { Username = "mod_1", Role = "Moderator", TokenVersion = 5 }).GetAwaiter().GetResult();
+
+            Profiles.CreateAsync(new PlayerProfile { PlayerId = "p1", Username = "player_a", Gems = 100, Gold = 500 }).GetAwaiter().GetResult();
+            Profiles.CreateAsync(new PlayerProfile { PlayerId = "p2", Username = "player_b", Gems = 250, Gold = 1000 }).GetAwaiter().GetResult();
+
+            var unitService = new UnitDefinitionService(Units);
+            var weaponService = new WeaponDefinitionService(Weapons);
+            var trinketService = new TrinketDefinitionService(Trinkets);
+            var skillService = new SkillDefinitionService(new InMemoryMongoRepository<SkillDefinition>());
+            var matchHistoryMock = new Mock<IMatchHistoryService>();
+            matchHistoryMock.Setup(m => m.GetAllAsync()).ReturnsAsync(new List<MatchHistory>());
+
+            VersionService = new GameVersionService(Versions, AuditLogs);
+            AnalyticsService = new BalanceAnalyticsService(
+                Telemetry,
+                matchHistoryMock.Object,
+                VersionService,
+                unitService,
+                weaponService,
+                trinketService,
+                skillService,
+                Snapshots,
+                AuditLogs);
+            DraftService = new BalanceDraftService(Drafts, Units, Weapons, Trinkets, VersionService, AuditLogs);
+            UserSessionService = new UserSessionService(Users);
+
+            var sysConfigMock = new Mock<ISystemConfigService>();
+            sysConfigMock.Setup(s => s.GetConfigAsync()).ReturnsAsync(() => CurrentSystemConfig);
+            sysConfigMock.Setup(s => s.UpdateConfigAsync(It.IsAny<UpdateSystemConfigRequestDto>(), It.IsAny<string>(), It.IsAny<string>()))
+                .ReturnsAsync((UpdateSystemConfigRequestDto dto, string _, string _) =>
+                {
+                    CurrentSystemConfig.MaintenanceMode = dto.MaintenanceMode;
+                    CurrentSystemConfig.MaintenanceTitle = dto.MaintenanceTitle ?? string.Empty;
+                    CurrentSystemConfig.MaintenanceMessage = dto.MaintenanceMessage ?? string.Empty;
+                    CurrentSystemConfig.MaintenanceEstimatedEndUtc = dto.MaintenanceEstimatedEndUtc;
+                    return CurrentSystemConfig;
+                });
+
+            MatchSessionMock.Setup(m => m.GetAllAsync()).ReturnsAsync(() => ActiveMatches);
+            MatchSessionMock.Setup(m => m.EndAllMatchesAsync()).Callback(() => ActiveMatches.Clear()).Returns(Task.CompletedTask);
+
+            var notifService = new GameNotificationService(GameNotifications);
+
+            var hubMock = new Mock<IHubContext<LobbyHub>>();
+            var clientsMock = new Mock<IHubClients>();
+            var proxyMock = new Mock<IClientProxy>();
+            proxyMock.Setup(p => p.SendCoreAsync(It.IsAny<string>(), It.IsAny<object?[]>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+            clientsMock.Setup(c => c.All).Returns(proxyMock.Object);
+            hubMock.Setup(h => h.Clients).Returns(clientsMock.Object);
+
+            MaintenanceService = new MaintenanceWorkflowService(
+                Cycles,
+                Profiles,
+                AuditLogs,
+                ServerState,
+                sysConfigMock.Object,
+                MatchSessionMock.Object,
+                UserSessionService,
+                DraftService,
+                AnalyticsService,
+                VersionService,
+                notifService,
+                hubMock.Object);
+        }
+    }
+
+    [Fact]
+    public async Task StageDraft_SpeedAndSpChange_ClassifiesAsTempo_AndDoesNotMutateLiveUnit()
+    {
+        var h = new Harness();
+
+        var draft = await h.DraftService.UpsertDraftItemAsync(new UpsertBalanceDraftItemDto
+        {
+            EntityType = "UNIT",
+            EntityId = 101,
+            Grade = 1,
+            ProposedStats = new BalanceStatSnapshot
+            {
+                MaxHP = 300,
+                Speed = 8,
+                MaxSkillPoint = 3,
+                DamageMultiplier = 100,
+                DamageReduction = 0
+            },
+            TargetVersion = "0.913",
+            Rationale = "Reduce Slayer tempo slightly after 68% winrate."
+        }, "admin_1");
+
+        Assert.Equal("DRAFT", draft.Status);
+        Assert.Single(draft.Items);
+        Assert.Equal("TEMPO_SPEED_SP", draft.Items[0].StrategyTier);
+        Assert.False(draft.Items[0].ModifiesHp);
+
+        // Live unit must remain completely untouched until maintenance publish
+        var liveUnit = (await h.Units.GetAllAsync()).Single(u => u.UId == 101);
+        Assert.Equal(10, liveUnit.StatsByGrade[0].Speed);
+        Assert.Equal(4, liveUnit.StatsByGrade[0].MaxSkillPoint);
+    }
+
+    [Fact]
+    public async Task StageDraft_MaxHpChange_RequiresRationale_AndFlagsHighRiskWarning()
+    {
+        var h = new Harness();
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            h.DraftService.UpsertDraftItemAsync(new UpsertBalanceDraftItemDto
+            {
+                EntityType = "UNIT",
+                EntityId = 101,
+                Grade = 1,
+                ProposedStats = new BalanceStatSnapshot
+                {
+                    MaxHP = 260,
+                    Speed = 10,
+                    MaxSkillPoint = 4,
+                    DamageMultiplier = 100,
+                    DamageReduction = 0
+                },
+                Rationale = ""
+            }, "admin_1"));
+
+        Assert.Contains("MaxHP", ex.Message, StringComparison.OrdinalIgnoreCase);
+
+        var draft = await h.DraftService.UpsertDraftItemAsync(new UpsertBalanceDraftItemDto
+        {
+            EntityType = "UNIT",
+            EntityId = 101,
+            Grade = 1,
+            ProposedStats = new BalanceStatSnapshot
+            {
+                MaxHP = 260,
+                Speed = 10,
+                MaxSkillPoint = 4,
+                DamageMultiplier = 100,
+                DamageReduction = 0
+            },
+            Rationale = "Extreme outlier even after tempo nerfs; compensating with +2 Speed."
+        }, "admin_1");
+
+        Assert.Equal("HIGH_RISK_HP", draft.Items[0].StrategyTier);
+        Assert.True(draft.Items[0].ModifiesHp);
+        Assert.False(string.IsNullOrWhiteSpace(draft.Items[0].FairnessWarning));
+    }
+
+    [Fact]
+    public async Task RevokeAllPlayerSessions_KicksOnlyPlayers_AndPreservesStaff()
+    {
+        var h = new Harness();
+
+        int kicked = await h.UserSessionService.RevokeAllPlayerSessionsAsync();
+        Assert.Equal(2, kicked);
+
+        var users = await h.Users.GetAllAsync();
+        Assert.Equal(2, users.Single(u => u.Username == "player_a").TokenVersion);
+        Assert.Equal(4, users.Single(u => u.Username == "player_b").TokenVersion);
+        Assert.Equal(2, users.Single(u => u.Username == "admin_1").TokenVersion);
+        Assert.Equal(5, users.Single(u => u.Username == "mod_1").TokenVersion);
+    }
+
+    [Fact]
+    public async Task FullMaintenanceFlow_DrainKick_AtomicPublishMandatoryVersion_Compensation_AndLaunch()
+    {
+        var h = new Harness();
+
+        // Stage a tempo adjustment
+        await h.DraftService.UpsertDraftItemAsync(new UpsertBalanceDraftItemDto
+        {
+            EntityType = "UNIT",
+            EntityId = 101,
+            Grade = 1,
+            ProposedStats = new BalanceStatSnapshot
+            {
+                MaxHP = 300,
+                Speed = 9,
+                MaxSkillPoint = 4,
+                DamageMultiplier = 100,
+                DamageReduction = 0
+            },
+            TargetVersion = "0.913",
+            Rationale = "Trim Slayer Speed from 10 to 9."
+        }, "admin_1");
+
+        // 1 active match currently running
+        h.ActiveMatches.Add(new MatchSession { MatchId = "m1", Status = "active" });
+
+        // Schedule maintenance
+        var scheduled = await h.MaintenanceService.ScheduleMaintenanceAsync(new ScheduleMaintenanceDto
+        {
+            Title = "Patch v0.913 Maintenance",
+            NoticeMessage = "Scheduled balance patch v0.913.",
+            ScheduledStartUtc = DateTime.UtcNow.AddMinutes(5),
+            MaxDrainMinutes = 60,
+            BroadcastAdvanceNotice = true,
+            TargetVersion = "0.913"
+        }, "admin_1");
+
+        Assert.Equal("SCHEDULED", scheduled.Status);
+
+        // Start drain -> blocks login & matchmaking, stays DRAINING while 1 match active
+        var draining = await h.MaintenanceService.StartDrainAsync(scheduled.Id, "admin_1");
+        Assert.Equal("DRAINING", draining.Status);
+        Assert.True(h.ServerState.LoginBlocked);
+        Assert.True(h.ServerState.MatchmakingBlocked);
+        Assert.True(h.CurrentSystemConfig.MaintenanceMode);
+
+        // Match finishes -> scheduler tick transitions to MAINTENANCE_ACTIVE and force-logs-out players
+        h.ActiveMatches.Clear();
+        await h.MaintenanceService.ProcessScheduledTransitionsAsync();
+
+        var statusAfterDrain = await h.MaintenanceService.GetCurrentStatusAsync();
+        Assert.NotNull(statusAfterDrain.ActiveCycle);
+        Assert.Equal("MAINTENANCE_ACTIVE", statusAfterDrain.ActiveCycle!.Status);
+        Assert.Equal(2, statusAfterDrain.ActiveCycle.KickedPlayerCount);
+
+        // Publish Patch atomically during maintenance
+        var publishResult = await h.MaintenanceService.PublishPatchDuringMaintenanceAsync(scheduled.Id, new PublishMaintenancePatchDto
+        {
+            TargetVersion = "0.913",
+            DownloadUrl = "https://drive.google.com/file/d/example-0913/view",
+            PatchNotes = "Slayer Speed 10 -> 9.",
+            ApplyActiveDraft = true,
+            CompensationGems = 300,
+            CompensationGold = 1500
+        }, "admin_1");
+
+        // Verify mandatory update policy (MinSupportedVersion == LatestVersion)
+        Assert.Equal("0.913", publishResult.GameVersion.LatestVersion);
+        Assert.Equal("0.913", publishResult.GameVersion.MinSupportedVersion);
+        Assert.Equal(1, publishResult.AppliedDraftItems);
+        Assert.NotNull(publishResult.ArchivedSnapshot);
+        Assert.Equal(2, publishResult.CompensationRecipients);
+
+        // Verify live UnitDefinition now has Speed = 9
+        var updatedUnit = (await h.Units.GetAllAsync()).Single(u => u.UId == 101);
+        Assert.Equal(9, updatedUnit.StatsByGrade[0].Speed);
+
+        // Verify players received compensation
+        var profiles = await h.Profiles.GetAllAsync();
+        Assert.Equal(400, profiles.Single(p => p.PlayerId == "p1").Gems);
+        Assert.Equal(2000, profiles.Single(p => p.PlayerId == "p1").Gold);
+        Assert.Equal(550, profiles.Single(p => p.PlayerId == "p2").Gems);
+
+        // Verify notifications created (advance maintenance notice + patch notes)
+        var notifications = await h.GameNotifications.GetAllAsync();
+        Assert.Equal(2, notifications.Count);
+
+        // Launch server -> reopens login & queue, clears maintenance mode
+        var launched = await h.MaintenanceService.LaunchServerAsync(scheduled.Id, "admin_1");
+        Assert.Equal("COMPLETED", launched.Status);
+        Assert.False(h.ServerState.LoginBlocked);
+        Assert.False(h.ServerState.MatchmakingBlocked);
+        Assert.False(h.CurrentSystemConfig.MaintenanceMode);
+    }
+}

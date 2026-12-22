@@ -37,6 +37,7 @@ public class FN29b_BalanceMaintenanceWorkflowTests
         public BalanceAnalyticsService AnalyticsService { get; }
         public BalanceDraftService DraftService { get; }
         public UserSessionService UserSessionService { get; }
+        public GameNotificationService NotificationService { get; }
         public MaintenanceWorkflowService MaintenanceService { get; }
         public Mock<IMatchSessionService> MatchSessionMock { get; } = new();
         public Mock<IMatchQueueService> MatchQueueMock { get; } = new();
@@ -103,7 +104,7 @@ public class FN29b_BalanceMaintenanceWorkflowTests
             MatchQueueMock.Setup(q => q.GetWaitingPlayersAsync()).ReturnsAsync(() => WaitingQueue);
             MatchQueueMock.Setup(q => q.ClearAllQueueAsync()).Callback(() => WaitingQueue.Clear()).Returns(Task.CompletedTask);
 
-            var notifService = new GameNotificationService(GameNotifications);
+            NotificationService = new GameNotificationService(GameNotifications, Profiles);
 
             var hubMock = new Mock<IHubContext<LobbyHub>>();
             var clientsMock = new Mock<IHubClients>();
@@ -127,7 +128,7 @@ public class FN29b_BalanceMaintenanceWorkflowTests
                 DraftService,
                 AnalyticsService,
                 VersionService,
-                notifService,
+                NotificationService,
                 hubMock.Object);
         }
     }
@@ -306,19 +307,35 @@ public class FN29b_BalanceMaintenanceWorkflowTests
         var updatedUnit = (await h.Units.GetAllAsync()).Single(u => u.UId == 101);
         Assert.Equal(9, updatedUnit.StatsByGrade[0].Speed);
 
-        // Verify players received compensation
-        var profiles = await h.Profiles.GetAllAsync();
-        Assert.Equal(400, profiles.Single(p => p.PlayerId == "p1").Gems);
-        Assert.Equal(2000, profiles.Single(p => p.PlayerId == "p1").Gold);
-        Assert.Equal(550, profiles.Single(p => p.PlayerId == "p2").Gems);
+        // Verify players received claimable Gems mail (NOT auto-credited until they click Claim!)
+        var profilesBeforeClaim = await h.Profiles.GetAllAsync();
+        Assert.Equal(100, profilesBeforeClaim.Single(p => p.PlayerId == "p1").Gems);
+        Assert.Equal(250, profilesBeforeClaim.Single(p => p.PlayerId == "p2").Gems);
 
-        // Verify notifications created (advance maintenance notice + patch notes)
-        var notifications = await h.GameNotifications.GetAllAsync();
-        Assert.Equal(2, notifications.Count);
+        var p1Mails = await h.NotificationService.GetPlayerGameNotificationsAsync("p1");
+        var rewardMail = p1Mails.Single(m => m.RewardGems == 300);
+        Assert.False(rewardMail.IsClaimed);
 
-        // Launch server -> reopens login & queue, clears maintenance mode, restores Gacha & Store
+        // Reading mail must NOT auto-claim Gems
+        await h.NotificationService.MarkAsReadAsync("p1", rewardMail.Id);
+        var p1AfterRead = (await h.Profiles.GetAllAsync()).Single(p => p.PlayerId == "p1");
+        Assert.Equal(100, p1AfterRead.Gems);
+
+        // Player explicitly claims reward -> Gems credited once, duplicate claim is idempotent
+        var claimRes = await h.NotificationService.ClaimMaintenanceRewardAsync("p1", rewardMail.Id);
+        Assert.True(claimRes.Success);
+        Assert.False(claimRes.AlreadyClaimed);
+        Assert.Equal(400, claimRes.GemsBalance);
+
+        var dupClaim = await h.NotificationService.ClaimMaintenanceRewardAsync("p1", rewardMail.Id);
+        Assert.True(dupClaim.AlreadyClaimed);
+        Assert.Equal(400, dupClaim.GemsBalance);
+
+        // Launch server -> reopens login & queue, clears maintenance mode, restores Gacha & Store, records history
         var launched = await h.MaintenanceService.LaunchServerAsync(scheduled.Id, "admin_1");
         Assert.Equal("COMPLETED", launched.Status);
+        Assert.True(launched.UpdatedGameVersion);
+        Assert.NotEmpty(launched.PerformedActions);
         Assert.False(h.ServerState.LoginBlocked);
         Assert.False(h.ServerState.MatchmakingBlocked);
         Assert.False(h.CurrentSystemConfig.MaintenanceMode);
@@ -326,6 +343,11 @@ public class FN29b_BalanceMaintenanceWorkflowTests
         Assert.True(h.CurrentSystemConfig.EnableTopUpStore);
         Assert.True(h.CurrentSystemConfig.EnableRankedQueue);
         Assert.True(h.CurrentSystemConfig.EnableFriendlyMatches);
+
+        var history = await h.MaintenanceService.GetMaintenanceHistoryAsync();
+        Assert.Single(history);
+        Assert.Equal(scheduled.Id, history[0].Id);
+        Assert.Contains(history[0].PerformedActions, a => a.Action == "AppliedBalanceAdjustment");
     }
 
     [Fact]
@@ -377,8 +399,9 @@ public class FN29b_BalanceMaintenanceWorkflowTests
         Assert.Equal(2, result.CompensationRecipients);
 
         var notifications = await h.GameNotifications.GetAllAsync();
-        Assert.Single(notifications);
-        Assert.Contains("100 Gems", notifications[0].Message);
+        Assert.Equal(2, notifications.Count); // 1 per player profile (p1, p2)
+        Assert.All(notifications, n => Assert.Equal(100, n.RewardGems));
+        Assert.All(notifications, n => Assert.Contains("100 Gems", n.Message));
     }
 
     [Fact]
@@ -477,7 +500,134 @@ public class FN29b_BalanceMaintenanceWorkflowTests
         var updated = await h.Cycles.GetByIdAsync(scheduled.Id);
         Assert.NotNull(updated!.Notification15mSentAtUtc);
         var notifs = await h.GameNotifications.GetAllAsync();
-        Assert.Single(notifs);
-        Assert.Contains("15 Minutes", notifs[0].Title);
+        Assert.Equal(2, notifs.Count); // 1 per player profile
+        Assert.All(notifs, n => Assert.Contains("15 Minutes", n.Title));
+        Assert.All(notifs, n => Assert.Contains("Scheduled maintenance soon.", n.Message));
+    }
+
+    [Fact]
+    public async Task ShortLeadScheduleWithBroadcast_PreservesAdminCustomText_WithoutOverwriting()
+    {
+        var h = new Harness();
+
+        var scheduled = await h.MaintenanceService.ScheduleMaintenanceAsync(new ScheduleMaintenanceDto
+        {
+            Title = "Bao tri sua loi nhanh",
+            NoticeMessage = "Server se bao tri trong 10 phut nua, vui long hoan thanh tran dau!",
+            ScheduledStartUtc = DateTime.UtcNow.AddMinutes(10),
+            MaxDrainMinutes = 5,
+            BroadcastAdvanceNotice = true
+        }, "admin_1");
+
+        // Scheduler tick 10s later MUST NOT overwrite Admin's custom title or message
+        await h.MaintenanceService.ProcessScheduledTransitionsAsync();
+
+        var p1Mails = await h.NotificationService.GetPlayerGameNotificationsAsync("p1");
+        var mail = Assert.Single(p1Mails);
+        Assert.Equal("Bao tri sua loi nhanh", mail.Title);
+        Assert.Equal("Server se bao tri trong 10 phut nua, vui long hoan thanh tran dau!", mail.Message);
+    }
+
+    [Fact]
+    public async Task MaintenanceWithoutVersionUpdate_PreservesCurrentVersionBalanceStats()
+    {
+        var h = new Harness();
+        var versionBefore = await h.VersionService.GetVersionConfigAsync();
+        string currentVersion = versionBefore.LatestVersion;
+        DateTime baselineBefore = versionBefore.BalanceWindowStartUtc;
+
+        // Record a real match on the current version BEFORE maintenance
+        await h.AnalyticsService.RecordTelemetryAsync(new MatchUnitTelemetry
+        {
+            MatchId = "m_before_maint",
+            PatchVersion = currentVersion,
+            Mode = "PVP",
+            WinnerId = "p1",
+            CreatedAt = DateTime.UtcNow.AddMinutes(-5),
+            Units =
+            [
+                new UnitTelemetryItem { PlayerId = "p1", UnitUId = 101, DamageDealt = 900, Survived = true },
+                new UnitTelemetryItem { PlayerId = "p2", UnitUId = 102, DamageDealt = 400, Survived = false }
+            ]
+        });
+
+        var scheduled = await h.MaintenanceService.ScheduleMaintenanceAsync(new ScheduleMaintenanceDto
+        {
+            Title = "Routine Maintenance",
+            NoticeMessage = "Quick maintenance without version bump.",
+            ScheduledStartUtc = DateTime.UtcNow.AddMinutes(5),
+            MaxDrainMinutes = 10,
+            BroadcastAdvanceNotice = false
+        }, "admin_1");
+
+        await h.MaintenanceService.StartDrainAsync(scheduled.Id, "admin_1");
+
+        // Even if ResetBalanceBaseline is passed as true, Mode B (no version bump) MUST NOT reset the window
+        var publishRes = await h.MaintenanceService.PublishPatchDuringMaintenanceAsync(scheduled.Id, new PublishMaintenancePatchDto
+        {
+            UpdateGameVersion = false,
+            ResetBalanceBaseline = true,
+            PatchNotes = "Completed server maintenance without changing version.",
+            CompensationGems = 50
+        }, "admin_1");
+
+        Assert.Equal(currentVersion, publishRes.GameVersion.LatestVersion);
+        Assert.NotNull(publishRes.ArchivedSnapshot);
+
+        await h.MaintenanceService.LaunchServerAsync(scheduled.Id, "admin_1");
+
+        var versionAfter = await h.VersionService.GetVersionConfigAsync();
+        Assert.Equal(baselineBefore, versionAfter.BalanceWindowStartUtc);
+
+        // Balance stats ("Since Update") MUST still include matches played before maintenance!
+        var statsAfter = await h.AnalyticsService.GetBalanceMetricsAsync(new BalanceAnalyticsFilterDto
+        {
+            PatchVersion = currentVersion,
+            SinceLastUpdate = true
+        });
+        Assert.Equal(1, statsAfter.TotalMatches);
+        Assert.NotEmpty(statsAfter.Units);
+    }
+
+    [Fact]
+    public async Task ScheduledEndTime_AutoReopensServer_WhenReached()
+    {
+        var h = new Harness();
+        var startUtc = DateTime.UtcNow.AddMinutes(-10);
+        var endUtc = DateTime.UtcNow.AddMinutes(-1);
+
+        // Validation: End time before start time must throw ArgumentException
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            h.MaintenanceService.ScheduleMaintenanceAsync(new ScheduleMaintenanceDto
+            {
+                Title = "Invalid End Time",
+                ScheduledStartUtc = startUtc,
+                ScheduledEndUtc = startUtc.AddMinutes(-5),
+                BroadcastAdvanceNotice = false
+            }, "admin_1"));
+
+        var scheduled = await h.MaintenanceService.ScheduleMaintenanceAsync(new ScheduleMaintenanceDto
+        {
+            Title = "Timed Maintenance",
+            NoticeMessage = "Auto-reopen test",
+            ScheduledStartUtc = startUtc,
+            ScheduledEndUtc = endUtc,
+            MaxDrainMinutes = 5,
+            BroadcastAdvanceNotice = false
+        }, "admin_1");
+
+        Assert.Equal(endUtc, scheduled.ScheduledEndUtc);
+
+        await h.MaintenanceService.StartDrainAsync(scheduled.Id, "admin_1");
+        Assert.True(h.ServerState.LoginBlocked);
+
+        // Scheduler tick sees now >= ScheduledEndUtc and automatically reopens server
+        await h.MaintenanceService.ProcessScheduledTransitionsAsync();
+
+        Assert.False(h.ServerState.LoginBlocked);
+        Assert.False(h.ServerState.MatchmakingBlocked);
+        var completed = await h.Cycles.GetByIdAsync(scheduled.Id);
+        Assert.Equal("COMPLETED", completed!.Status);
+        Assert.Contains("Scheduled End", completed.LaunchedBy);
     }
 }

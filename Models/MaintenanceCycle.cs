@@ -29,6 +29,11 @@ public class MaintenanceCycle
     public DateTime ScheduledStartUtc { get; set; } = DateTime.UtcNow;
 
     /// <summary>
+    /// Optional UTC timestamp when maintenance is scheduled to end and the server will automatically reopen.
+    /// </summary>
+    public DateTime? ScheduledEndUtc { get; set; }
+
+    /// <summary>
     /// Maximum wait duration (minutes) for active matches to conclude naturally before force-stopping and kicking sessions.
     /// Default = 60 minutes (Flow 5 Stage 5).
     /// </summary>
@@ -49,6 +54,7 @@ public class MaintenanceCycle
     public string? LinkedDraftId { get; set; }
 
     public bool PatchPublished { get; set; }
+    public bool UpdatedGameVersion { get; set; }
     public string PreviousVersion { get; set; } = string.Empty;
     public string TargetVersion { get; set; } = string.Empty;
     public string DownloadUrl { get; set; } = string.Empty;
@@ -57,13 +63,18 @@ public class MaintenanceCycle
     public int AppliedDraftItemCount { get; set; }
 
     /// <summary>
-    /// Optional global server-wide maintenance compensation (idempotent per cycle).
+    /// Optional global server-wide maintenance compensation (claimable Gems in mail, idempotent per cycle).
     /// </summary>
     public int CompensationGems { get; set; }
     [JsonIgnore]
     public int CompensationGold { get; set; }
     public bool CompensationSent { get; set; }
     public int CompensationRecipientCount { get; set; }
+
+    /// <summary>
+    /// Detailed chronological log of config/balance/version actions performed during this maintenance window.
+    /// </summary>
+    public List<MaintenanceActionRecord> PerformedActions { get; set; } = [];
 
     public string ScheduledBy { get; set; } = "Admin";
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
@@ -73,4 +84,15 @@ public class MaintenanceCycle
     public DateTime? LaunchedAtUtc { get; set; }
     public string? CancelledBy { get; set; }
     public DateTime? CancelledAtUtc { get; set; }
+}
+
+[BsonIgnoreExtraElements]
+public class MaintenanceActionRecord
+{
+    public DateTime TimestampUtc { get; set; } = DateTime.UtcNow;
+    public string Category { get; set; } = string.Empty;
+    public string Action { get; set; } = string.Empty;
+    public string Target { get; set; } = string.Empty;
+    public string Summary { get; set; } = string.Empty;
+    public string Actor { get; set; } = "Admin";
 }

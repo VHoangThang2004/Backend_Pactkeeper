@@ -120,6 +120,16 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
         };
     }
 
+    public async Task<List<MaintenanceCycle>> GetMaintenanceHistoryAsync(int limit = 20)
+    {
+        int clamped = Math.Clamp(limit, 1, 100);
+        var cycles = await _cycleRepo.GetAllAsync();
+        return cycles
+            .OrderByDescending(c => c.CreatedAtUtc)
+            .Take(clamped)
+            .ToList();
+    }
+
     public async Task<MaintenanceCycle> ScheduleMaintenanceAsync(ScheduleMaintenanceDto dto, string? adminUsername)
     {
         if (dto == null) throw new ArgumentException("Maintenance schedule payload is required.");
@@ -138,18 +148,39 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
             ? DateTime.SpecifyKind(dto.ScheduledStartUtc, DateTimeKind.Utc)
             : dto.ScheduledStartUtc.ToUniversalTime();
 
+        DateTime? scheduledEnd = null;
+        if (dto.ScheduledEndUtc.HasValue)
+        {
+            scheduledEnd = dto.ScheduledEndUtc.Value.Kind == DateTimeKind.Unspecified
+                ? DateTime.SpecifyKind(dto.ScheduledEndUtc.Value, DateTimeKind.Utc)
+                : dto.ScheduledEndUtc.Value.ToUniversalTime();
+            if (scheduledEnd.Value <= scheduledStart)
+            {
+                throw new ArgumentException("Scheduled end time must be later than the scheduled start time.");
+            }
+        }
+
         var version = await _versionService.GetVersionConfigAsync();
         var activeDraft = await _draftService.GetActiveDraftAsync();
 
+        var timeUntilStart = scheduledStart - now;
+        string defaultEndSuffix = scheduledEnd.HasValue
+            ? $" Expected end: {FormatVnTime(scheduledEnd.Value)}."
+            : string.Empty;
         var cycle = new MaintenanceCycle
         {
             Status = "SCHEDULED",
             Title = string.IsNullOrWhiteSpace(dto.Title) ? "Scheduled Patch Maintenance" : dto.Title.Trim(),
             NoticeMessage = string.IsNullOrWhiteSpace(dto.NoticeMessage)
-                ? $"Server maintenance is scheduled at {scheduledStart:yyyy-MM-dd HH:mm} UTC. New logins and matchmaking will pause while active matches finish (up to {maxDrainMinutes} minutes)."
+                ? $"Server maintenance is scheduled at {FormatVnTime(scheduledStart)}.{defaultEndSuffix} New logins and matchmaking will pause while active matches finish (up to {maxDrainMinutes} minutes)."
                 : dto.NoticeMessage.Trim(),
             ScheduledStartUtc = scheduledStart,
+            ScheduledEndUtc = scheduledEnd,
             MaxDrainMinutes = maxDrainMinutes,
+            // If Admin already broadcasts the advance notice within 15m / 24h of start,
+            // mark those reminder flags sent so the 10s scheduler does NOT overwrite Admin's custom text!
+            Notification15mSentAtUtc = dto.BroadcastAdvanceNotice && timeUntilStart <= TimeSpan.FromMinutes(15) ? now : null,
+            Notification24hSentAtUtc = dto.BroadcastAdvanceNotice && timeUntilStart <= TimeSpan.FromHours(24) ? now : null,
             LinkedDraftId = !string.IsNullOrWhiteSpace(dto.LinkedDraftId) ? dto.LinkedDraftId.Trim() : activeDraft?.Id,
             PreviousVersion = version.LatestVersion,
             TargetVersion = !string.IsNullOrWhiteSpace(dto.TargetVersion) ? dto.TargetVersion.Trim() : (activeDraft?.TargetVersion ?? string.Empty),
@@ -175,12 +206,15 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
                 title = cycle.Title,
                 message = cycle.NoticeMessage,
                 scheduledStartUtc = cycle.ScheduledStartUtc,
+                scheduledEndUtc = cycle.ScheduledEndUtc,
                 maxDrainMinutes = cycle.MaxDrainMinutes
             });
         }
 
         await RecordAuditAsync("ScheduleMaintenance", cycle.Id, cycle.Title, actor,
-            $"Scheduled maintenance for {scheduledStart:O} (Max drain: {maxDrainMinutes}m).");
+            scheduledEnd.HasValue
+                ? $"Scheduled maintenance for {scheduledStart:O} to {scheduledEnd.Value:O} (Max drain: {maxDrainMinutes}m)."
+                : $"Scheduled maintenance for {scheduledStart:O} (Max drain: {maxDrainMinutes}m).");
 
         return cycle;
     }
@@ -202,7 +236,12 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
         _serverState.LoginBlocked = true;
         _serverState.MatchmakingBlocked = true;
         await _matchQueueService.ClearAllQueueAsync();
-        await SetSystemMaintenanceModeAsync(true, cycle.Title, cycle.NoticeMessage, now.AddMinutes(cycle.MaxDrainMinutes), actor);
+        await SetSystemMaintenanceModeAsync(
+            true,
+            cycle.Title,
+            cycle.NoticeMessage,
+            cycle.ScheduledEndUtc ?? now.AddMinutes(cycle.MaxDrainMinutes),
+            actor);
 
         cycle.Status = "DRAINING";
         cycle.DrainStartedAtUtc = now;
@@ -296,7 +335,10 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
         string downloadUrl = (dto.DownloadUrl ?? string.Empty).Trim();
         string patchNotes = (dto.PatchNotes ?? string.Empty).Trim();
 
-        // 1. Optionally archive previous version balance snapshot
+        // 1. Optionally archive balance snapshot.
+        //    IMPORTANT: Never reset BalanceWindowStartUtc when keeping the same game version
+        //    (UpdateGameVersion == false), otherwise all prior balance stats of the current
+        //    version disappear from the "Since Update" view.
         BalanceSnapshotDetailDto? archivedSnapshot = null;
         if (dto.UpdateGameVersion || dto.ResetBalanceBaseline)
         {
@@ -307,19 +349,32 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
                     ? $"v{previousVersionCfg.LatestVersion} Pre-Patch Archive (before v{targetVersion})"
                     : $"v{previousVersionCfg.LatestVersion} Maintenance Checkpoint",
                 PatchNotes = $"Archived during maintenance cycle {cycle.Id}.",
-                TriggerType = "PRE_RELEASE",
+                TriggerType = dto.UpdateGameVersion ? "PRE_RELEASE" : "MAINTENANCE_CHECKPOINT",
                 SinceLastUpdate = true,
-                ResetBalanceBaseline = !dto.UpdateGameVersion && dto.ResetBalanceBaseline
+                ResetBalanceBaseline = false
             }, actor);
         }
 
-        // 2. Apply active staged draft if present and requested
+        // 2. Apply active staged draft if present and requested (capture item summaries for history)
         int appliedDraftItems = 0;
+        var appliedDraftRecords = new List<MaintenanceActionRecord>();
         if (dto.ApplyActiveDraft)
         {
             var activeDraft = await _draftService.GetActiveDraftAsync();
             if (activeDraft != null && activeDraft.Items.Count > 0)
             {
+                foreach (var item in activeDraft.Items)
+                {
+                    appliedDraftRecords.Add(new MaintenanceActionRecord
+                    {
+                        TimestampUtc = DateTime.UtcNow,
+                        Category = "Balance",
+                        Action = "AppliedBalanceAdjustment",
+                        Target = $"{item.EntityType} {item.EntityName}{(item.Grade.HasValue ? $" (G{item.Grade})" : "")}",
+                        Summary = FormatDraftDiffSummary(item),
+                        Actor = actor
+                    });
+                }
                 appliedDraftItems = await _draftService.ApplyDraftToLiveDefinitionsAsync(activeDraft.Id, cycle.Id, actor);
                 cycle.LinkedDraftId = activeDraft.Id;
             }
@@ -367,11 +422,13 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
             notificationStage: "completion");
 
         cycle.CompensationGems = compGems;
+        cycle.CompensationGold = 0;
         cycle.CompensationSent = compGems > 0;
         cycle.CompensationRecipientCount = compGems > 0 ? compensationRecipients : 0;
 
         var now = DateTime.UtcNow;
         cycle.PatchPublished = true;
+        cycle.UpdatedGameVersion = dto.UpdateGameVersion;
         cycle.PreviousVersion = previousVersionCfg.LatestVersion;
         cycle.TargetVersion = targetVersion;
         cycle.DownloadUrl = updatedVersion.DownloadUrl;
@@ -380,6 +437,21 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
         cycle.AppliedDraftItemCount = appliedDraftItems;
         cycle.PublishedBy = actor;
         cycle.PublishedAtUtc = now;
+
+        cycle.PerformedActions ??= [];
+        cycle.PerformedActions.AddRange(appliedDraftRecords);
+        cycle.PerformedActions.Add(new MaintenanceActionRecord
+        {
+            TimestampUtc = now,
+            Category = "Release",
+            Action = dto.UpdateGameVersion ? "PublishedNewVersion" : "CompletedMaintenanceOnly",
+            Target = dto.UpdateGameVersion ? $"v{previousVersionCfg.LatestVersion} → v{targetVersion}" : $"Kept v{targetVersion}",
+            Summary = compGems > 0
+                ? $"Sent post-maintenance mail with {compGems} claimable Gems to {compensationRecipients} player(s)."
+                : $"Sent post-maintenance mail to {compensationRecipients} player(s) (no reward).",
+            Actor = actor
+        });
+
         await _cycleRepo.UpdateAsync(cycle.Id, cycle);
 
         await RecordAuditAsync(
@@ -422,6 +494,37 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
         cycle.Status = "COMPLETED";
         cycle.LaunchedBy = actor;
         cycle.LaunchedAtUtc = now;
+
+        // Capture any direct Admin config edits (Game Content, Events, Shops, Gacha, etc.) logged during this maintenance window
+        var windowStart = cycle.DrainStartedAtUtc ?? cycle.CreatedAtUtc;
+        var allAudits = await _auditRepo.GetAllAsync() ?? [];
+        var windowAudits = allAudits
+            .Where(a => a.Timestamp >= windowStart && a.Timestamp <= now)
+            .Where(a => !string.Equals(a.Category, "Maintenance", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(a => a.Timestamp)
+            .ToList();
+
+        cycle.PerformedActions ??= [];
+        foreach (var audit in windowAudits)
+        {
+            bool alreadyRecorded = cycle.PerformedActions.Any(p =>
+                string.Equals(p.Action, audit.Action, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(p.Target, audit.TargetLabel, StringComparison.OrdinalIgnoreCase) &&
+                Math.Abs((p.TimestampUtc - audit.Timestamp).TotalSeconds) < 2);
+            if (alreadyRecorded) continue;
+
+            cycle.PerformedActions.Add(new MaintenanceActionRecord
+            {
+                TimestampUtc = audit.Timestamp,
+                Category = string.IsNullOrWhiteSpace(audit.Category) ? "Config" : audit.Category,
+                Action = audit.Action,
+                Target = string.IsNullOrWhiteSpace(audit.TargetLabel) ? (audit.TargetId ?? string.Empty) : audit.TargetLabel,
+                Summary = audit.Rationale ?? string.Empty,
+                Actor = string.IsNullOrWhiteSpace(audit.ActorUsername) ? actor : audit.ActorUsername
+            });
+        }
+
+        cycle.PerformedActions = cycle.PerformedActions.OrderBy(a => a.TimestampUtc).ToList();
         await _cycleRepo.UpdateAsync(cycle.Id, cycle);
 
         await SafeBroadcastLobbyAsync("OnServerLaunched", new
@@ -480,15 +583,19 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
                 return;
             }
 
-            // Automated T-24h and T-15m advance maintenance reminders (idempotent)
+            // Automated T-24h and T-15m advance maintenance reminders (idempotent, always preserving Admin's custom notice)
             var remaining = active.ScheduledStartUtc - now;
             if (remaining <= TimeSpan.FromMinutes(15) && active.Notification15mSentAtUtc == null)
             {
+                string reminderMessage = string.IsNullOrWhiteSpace(active.NoticeMessage)
+                    ? $"Server maintenance begins in less than 15 minutes ({FormatVnTime(active.ScheduledStartUtc)}). Please finish your current activities."
+                    : $"{active.NoticeMessage}\n\nStarts at: {FormatVnTime(active.ScheduledStartUtc)} (in less than 15 minutes).";
+
                 await UpsertMaintenanceNotificationsAsync(
                     active,
                     type: "Maintenance",
                     title: $"{active.Title} (In 15 Minutes)",
-                    message: $"Server maintenance begins in less than 15 minutes at {active.ScheduledStartUtc:yyyy-MM-dd HH:mm} UTC. Please finish your current activities.",
+                    message: reminderMessage,
                     expiresAt: active.ScheduledStartUtc.AddDays(30),
                     notificationStage: "schedule");
                 await SafeBroadcastLobbyAsync("OnMaintenanceNotice", new
@@ -503,11 +610,15 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
             }
             else if (remaining <= TimeSpan.FromHours(24) && remaining > TimeSpan.FromMinutes(15) && active.Notification24hSentAtUtc == null)
             {
+                string reminderMessage = string.IsNullOrWhiteSpace(active.NoticeMessage)
+                    ? $"Server maintenance is scheduled at {FormatVnTime(active.ScheduledStartUtc)}."
+                    : $"{active.NoticeMessage}\n\nStarts at: {FormatVnTime(active.ScheduledStartUtc)}.";
+
                 await UpsertMaintenanceNotificationsAsync(
                     active,
                     type: "Maintenance",
                     title: $"{active.Title} (In 24 Hours)",
-                    message: $"Reminder: {active.NoticeMessage}",
+                    message: reminderMessage,
                     expiresAt: active.ScheduledStartUtc.AddDays(30),
                     notificationStage: "schedule");
                 await SafeBroadcastLobbyAsync("OnMaintenanceNotice", new
@@ -525,6 +636,12 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
 
         if (string.Equals(active.Status, "DRAINING", StringComparison.OrdinalIgnoreCase))
         {
+            if (active.ScheduledEndUtc.HasValue && now >= active.ScheduledEndUtc.Value)
+            {
+                await LaunchServerAsync(active.Id, "MaintenanceScheduler (Scheduled End)");
+                return;
+            }
+
             var liveMatches = await GetLiveMatchesAsync();
             bool drainExpired = active.DrainDeadlineUtc.HasValue && now >= active.DrainDeadlineUtc.Value;
 
@@ -539,6 +656,12 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
         }
         else if (string.Equals(active.Status, "MAINTENANCE_ACTIVE", StringComparison.OrdinalIgnoreCase))
         {
+            if (active.ScheduledEndUtc.HasValue && now >= active.ScheduledEndUtc.Value)
+            {
+                await LaunchServerAsync(active.Id, "MaintenanceScheduler (Scheduled End)");
+                return;
+            }
+
             // Continuously enforce 0 players in Lobby while server is in Maintenance Mode
             var strayPlayers = _presenceTracker.GetAllOnlineStatuses().Keys.ToList();
             if (strayPlayers.Count > 0)
@@ -726,4 +849,23 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
 
     private static string NormalizeActor(string? adminUsername)
         => string.IsNullOrWhiteSpace(adminUsername) ? "Admin" : adminUsername.Trim();
+
+    private static string FormatVnTime(DateTime utcTime)
+    {
+        var vn = DateTime.SpecifyKind(utcTime, DateTimeKind.Utc).AddHours(7);
+        return $"{vn:HH:mm dd/MM/yyyy} (UTC+7)";
+    }
+
+    private static string FormatDraftDiffSummary(BalanceDraftItem item)
+    {
+        var c = item.CurrentStats;
+        var p = item.ProposedStats;
+        var diffs = new List<string>();
+        if (c.Speed != p.Speed) diffs.Add($"Speed {c.Speed} → {p.Speed}");
+        if (c.MaxSkillPoint != p.MaxSkillPoint) diffs.Add($"SP {c.MaxSkillPoint} → {p.MaxSkillPoint}");
+        if (c.DamageMultiplier != p.DamageMultiplier) diffs.Add($"DMG {c.DamageMultiplier}% → {p.DamageMultiplier}%");
+        if (c.DamageReduction != p.DamageReduction) diffs.Add($"DEF {c.DamageReduction}% → {p.DamageReduction}%");
+        if (c.MaxHP != p.MaxHP) diffs.Add($"HP {c.MaxHP} → {p.MaxHP}");
+        return diffs.Count > 0 ? string.Join(", ", diffs) : "Updated stats";
+    }
 }

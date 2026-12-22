@@ -80,19 +80,27 @@ public class GameVersionService : IGameVersionService
         }
         else
         {
+            bool isSameVersion = string.Equals(
+                config.LatestVersion?.Trim(),
+                nextVersion,
+                StringComparison.OrdinalIgnoreCase);
+
             var history = config.ReleaseHistory != null && config.ReleaseHistory.Count > 0
                 ? new List<GameVersionReleaseEntry>(config.ReleaseHistory)
                 : OfficialGameVersions.CreateDefaultHistory();
 
-            UpsertReleaseEntry(history, nextVersion, downloadUrl, patchNotes, now);
+            UpsertReleaseEntry(history, nextVersion, downloadUrl, patchNotes, now, preserveReleaseTime: isSameVersion);
 
             config.LatestVersion = nextVersion;
             config.MinSupportedVersion = minSupported;
             config.DownloadUrl = downloadUrl;
             config.PatchNotes = patchNotes;
-            config.UpdatedAt = now;
-            config.BalanceWindowStartUtc = now;
-            config.BalanceBaselineNote = $"Version {nextVersion} published";
+            if (!isSameVersion)
+            {
+                config.UpdatedAt = now;
+                config.BalanceWindowStartUtc = now;
+                config.BalanceBaselineNote = $"Version {nextVersion} published";
+            }
             config.UpdatedBy = actor;
             config.ReleaseHistory = OfficialGameVersions.NormalizeHistoryWindows(history);
             await _versionRepo.UpdateAsync(config.Id, config);
@@ -172,7 +180,8 @@ public class GameVersionService : IGameVersionService
         string version,
         string downloadUrl,
         string patchNotes,
-        DateTime now)
+        DateTime now,
+        bool preserveReleaseTime = false)
     {
         var existing = history.FirstOrDefault(e =>
             string.Equals(e.Version?.Trim(), version, StringComparison.OrdinalIgnoreCase));
@@ -184,7 +193,10 @@ public class GameVersionService : IGameVersionService
             {
                 existing.PatchNotes = patchNotes;
             }
-            existing.ReleasedAtUtc = now;
+            if (!preserveReleaseTime || existing.ReleasedAtUtc == default)
+            {
+                existing.ReleasedAtUtc = now;
+            }
             existing.EndedAtUtc = null;
         }
         else

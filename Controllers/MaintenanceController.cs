@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using GameInventoryApi.DTOs;
+using GameInventoryApi.Models;
 using GameInventoryApi.Services;
 using Microsoft.AspNetCore.Mvc;
 
@@ -22,6 +23,14 @@ public class MaintenanceController : ControllerBase
     {
         var status = await _workflowService.GetCurrentStatusAsync();
         return Ok(status);
+    }
+
+    [HttpGet("history")]
+    [RequirePermission("balance.view", "balance.manage", "server.killswitch", "dashboard.view")]
+    public async Task<ActionResult<List<MaintenanceCycle>>> GetHistory([FromQuery] int limit = 20)
+    {
+        var history = await _workflowService.GetMaintenanceHistoryAsync(limit);
+        return Ok(history);
     }
 
     [HttpPost("schedule")]

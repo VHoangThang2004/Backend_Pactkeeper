@@ -70,18 +70,42 @@ public class BalanceAnalyticsService : IBalanceAnalyticsService
             .OrderBy(r => r.ReleasedAtUtc)
             .ToList();
 
+        // Anchor the current live version's balance window to its true release start so a
+        // non-version maintenance cannot hide earlier matches from the same version.
+        var activeRelease = releaseTimelineAsc.FirstOrDefault(r =>
+            string.Equals(r.Version.Trim(), currentPatch, StringComparison.OrdinalIgnoreCase));
+        if (activeRelease != null && activeRelease.ReleasedAtUtc != default)
+        {
+            if (!activeWindowStartUtc.HasValue || activeWindowStartUtc.Value > activeRelease.ReleasedAtUtc)
+            {
+                activeWindowStartUtc = activeRelease.ReleasedAtUtc;
+            }
+        }
+        else if (activeUpdatedAt.HasValue && (!activeWindowStartUtc.HasValue || activeWindowStartUtc.Value > activeUpdatedAt.Value))
+        {
+            activeWindowStartUtc = activeUpdatedAt.Value;
+        }
+
         string? requestedPatch = string.IsNullOrWhiteSpace(filter.PatchVersion) ? null : filter.PatchVersion.Trim();
         var requestedRelease = requestedPatch != null
             ? releaseTimelineAsc.FirstOrDefault(r =>
                 string.Equals(r.Version.Trim(), requestedPatch, StringComparison.OrdinalIgnoreCase))
             : null;
+        bool isRequestingHistoricalPatch = requestedRelease != null &&
+            !string.Equals(requestedRelease.Version.Trim(), currentPatch, StringComparison.OrdinalIgnoreCase);
 
         // Resolve effective time window
         DateTime? effectiveFromDate = filter.FromDate;
         DateTime? effectiveToDate = filter.ToDate;
         string windowScope = "ALL_TIME";
 
-        if (filter.SinceLastUpdate && !effectiveFromDate.HasValue && activeWindowStartUtc.HasValue)
+        if (isRequestingHistoricalPatch && !effectiveFromDate.HasValue && !effectiveToDate.HasValue)
+        {
+            effectiveFromDate = requestedRelease!.ReleasedAtUtc;
+            effectiveToDate = requestedRelease.EndedAtUtc;
+            windowScope = "VERSION_WINDOW";
+        }
+        else if (filter.SinceLastUpdate && !effectiveFromDate.HasValue && activeWindowStartUtc.HasValue)
         {
             effectiveFromDate = activeWindowStartUtc.Value;
             windowScope = "SINCE_LAST_UPDATE";

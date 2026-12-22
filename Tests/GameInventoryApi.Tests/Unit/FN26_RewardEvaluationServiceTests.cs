@@ -20,7 +20,7 @@ public class FN26_RewardEvaluationServiceTests
         var ruleRepo = new InMemoryMongoRepository<RewardRule>(rules);
         var progressRepo = new InMemoryMongoRepository<RewardProgress>();
         var notifyMock = new Mock<IGameNotificationService>();
-        notifyMock.Setup(n => n.CreateGameNotificationAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTime?>()))
+        notifyMock.Setup(n => n.CreateGameNotificationAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTime?>(), It.IsAny<int>(), It.IsAny<string?>()))
             .ReturnsAsync(new GameNotification());
 
         var hubMock = new Mock<IHubContext<LobbyHub>>();
@@ -60,7 +60,7 @@ public class FN26_RewardEvaluationServiceTests
         Assert.NotNull(p);
         Assert.Equal(1, p!.CurrentCount);
         Assert.False(p.IsCompleted);
-        notify.Verify(n => n.CreateGameNotificationAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTime?>()), Times.Never);
+        notify.Verify(n => n.CreateGameNotificationAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTime?>(), It.IsAny<int>(), It.IsAny<string?>()), Times.Never);
     }
 
     [Fact] // UTCID02 [B] -> TC-185
@@ -89,7 +89,7 @@ public class FN26_RewardEvaluationServiceTests
         var p = await progresses.GetByFilterAsync(x => x.PlayerId == "p1" && x.RuleId == "rule-pull10");
         Assert.True(p!.IsCompleted);
         Assert.Equal(10, p.CurrentCount);
-        notify.Verify(n => n.CreateGameNotificationAsync("p1", "reward", "Quest Completed", It.IsAny<string>(), It.IsAny<DateTime?>()), Times.Once);
+        notify.Verify(n => n.CreateGameNotificationAsync("p1", "reward", "Quest Completed", It.IsAny<string>(), It.IsAny<DateTime?>(), It.IsAny<int>(), It.IsAny<string?>()), Times.Once);
     }
 
     [Fact] // UTCID03 [B]
@@ -177,7 +177,7 @@ public class FN26_RewardEvaluationServiceTests
 
         await svc.EvaluateAsync(new ActionModel { PlayerId = "p1", ActionType = "MatchCompleted" });
 
-        notify.Verify(n => n.CreateGameNotificationAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTime?>()), Times.Never);
+        notify.Verify(n => n.CreateGameNotificationAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<DateTime?>(), It.IsAny<int>(), It.IsAny<string?>()), Times.Never);
     }
 
     [Fact] // UTCID07 [A]

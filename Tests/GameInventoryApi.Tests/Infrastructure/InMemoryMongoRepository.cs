@@ -1,7 +1,10 @@
+using System.Collections;
 using System.Linq.Expressions;
 using System.Reflection;
 using GameInventoryApi.Repositories;
 using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
+using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
 
 namespace GameInventoryApi.Tests.Infrastructure;
@@ -114,19 +117,91 @@ public class InMemoryMongoRepository<T> : IMongoRepository<T> where T : class
             var matched = _items.FirstOrDefault(predicate);
             if (matched == null) return Task.FromResult<T?>(null);
 
-            // User session updates use Mongo's atomic $inc(TokenVersion). Mirror that
-            // operation here so the in-memory integration setup follows production behavior.
-            var tokenVersion = typeof(T).GetProperty("TokenVersion");
-            if (tokenVersion?.PropertyType == typeof(int) && tokenVersion.CanWrite)
+            var before = System.Text.Json.JsonSerializer.Deserialize<T>(
+                System.Text.Json.JsonSerializer.Serialize(matched));
+
+            var serializer = BsonSerializer.SerializerRegistry.GetSerializer<T>();
+            var rendered = update.Render(new RenderArgs<T>(serializer, BsonSerializer.SerializerRegistry));
+            if (rendered.IsBsonDocument)
             {
-                var before = System.Text.Json.JsonSerializer.Deserialize<T>(
-                    System.Text.Json.JsonSerializer.Serialize(matched));
-                var current = (int)(tokenVersion.GetValue(matched) ?? 0);
-                tokenVersion.SetValue(matched, current + 1);
-                return Task.FromResult<T?>(before);
+                ApplyUpdateDocument(matched, rendered.AsBsonDocument);
             }
 
-            return Task.FromResult<T?>(matched);
+            return Task.FromResult<T?>(before ?? matched);
+        }
+    }
+
+    private static PropertyInfo? FindPropertyByBsonName(string bsonFieldName)
+    {
+        foreach (var prop in typeof(T).GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            var attr = prop.GetCustomAttribute<BsonElementAttribute>();
+            if (attr != null && string.Equals(attr.ElementName, bsonFieldName, StringComparison.OrdinalIgnoreCase))
+                return prop;
+            if (string.Equals(prop.Name, bsonFieldName, StringComparison.OrdinalIgnoreCase))
+                return prop;
+        }
+        return null;
+    }
+
+    private static void ApplyUpdateDocument(T target, BsonDocument updateDoc)
+    {
+        if (updateDoc.TryGetValue("$inc", out var incVal) && incVal.IsBsonDocument)
+        {
+            foreach (var element in incVal.AsBsonDocument)
+            {
+                var prop = FindPropertyByBsonName(element.Name);
+                if (prop == null || !prop.CanWrite) continue;
+
+                if (prop.PropertyType == typeof(int))
+                {
+                    var current = (int)(prop.GetValue(target) ?? 0);
+                    prop.SetValue(target, current + element.Value.ToInt32());
+                }
+                else if (prop.PropertyType == typeof(long))
+                {
+                    var current = (long)(prop.GetValue(target) ?? 0L);
+                    prop.SetValue(target, current + element.Value.ToInt64());
+                }
+                else if (prop.PropertyType == typeof(double))
+                {
+                    var current = (double)(prop.GetValue(target) ?? 0d);
+                    prop.SetValue(target, current + element.Value.ToDouble());
+                }
+            }
+        }
+
+        if (updateDoc.TryGetValue("$set", out var setVal) && setVal.IsBsonDocument)
+        {
+            foreach (var element in setVal.AsBsonDocument)
+            {
+                var prop = FindPropertyByBsonName(element.Name);
+                if (prop == null || !prop.CanWrite) continue;
+
+                var converted = BsonTypeMapper.MapToDotNetValue(element.Value);
+                if (converted == null || prop.PropertyType.IsInstanceOfType(converted))
+                {
+                    prop.SetValue(target, converted);
+                }
+            }
+        }
+
+        if (updateDoc.TryGetValue("$addToSet", out var addVal) && addVal.IsBsonDocument)
+        {
+            foreach (var element in addVal.AsBsonDocument)
+            {
+                var prop = FindPropertyByBsonName(element.Name);
+                if (prop == null) continue;
+
+                if (prop.GetValue(target) is IList list)
+                {
+                    var itemValue = BsonTypeMapper.MapToDotNetValue(element.Value);
+                    if (itemValue != null && !list.Contains(itemValue))
+                    {
+                        list.Add(itemValue);
+                    }
+                }
+            }
         }
     }
 

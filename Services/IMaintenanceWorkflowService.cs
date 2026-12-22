@@ -6,6 +6,7 @@ namespace GameInventoryApi.Services;
 public interface IMaintenanceWorkflowService
 {
     Task<MaintenanceStatusResponseDto> GetCurrentStatusAsync();
+    Task<List<MaintenanceCycle>> GetMaintenanceHistoryAsync(int limit = 20);
     Task<MaintenanceCycle> ScheduleMaintenanceAsync(ScheduleMaintenanceDto dto, string? adminUsername);
     Task<MaintenanceCycle> StartDrainAsync(string cycleId, string? adminUsername);
     Task<MaintenanceCycle> ForceKickAndEnterMaintenanceAsync(string cycleId, string? adminUsername);

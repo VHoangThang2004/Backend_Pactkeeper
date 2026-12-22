@@ -19,6 +19,7 @@ public class ScheduleMaintenanceDto
     public string Title { get; set; } = "Scheduled Patch Maintenance";
     public string NoticeMessage { get; set; } = string.Empty;
     public DateTime ScheduledStartUtc { get; set; } = DateTime.UtcNow.AddMinutes(15);
+    public DateTime? ScheduledEndUtc { get; set; }
     public int MaxDrainMinutes { get; set; } = 60;
     public bool BroadcastAdvanceNotice { get; set; } = true;
     public string? LinkedDraftId { get; set; }

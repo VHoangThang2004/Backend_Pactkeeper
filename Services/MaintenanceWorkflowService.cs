@@ -166,7 +166,8 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
                 type: "Maintenance",
                 title: cycle.Title,
                 message: cycle.NoticeMessage,
-                expiresAt: scheduledStart.AddHours(24));
+                expiresAt: scheduledStart.AddDays(30),
+                notificationStage: "schedule");
 
             await SafeBroadcastLobbyAsync("OnMaintenanceScheduled", new
             {
@@ -358,11 +359,12 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
 
         int compensationRecipients = await UpsertMaintenanceNotificationsAsync(
             cycle,
-            type: "Announcement",
+            type: "Maintenance",
             title: announcementTitle,
             message: announcementBody,
             expiresAt: DateTime.UtcNow.AddDays(30),
-            rewardGems: compGems);
+            rewardGems: compGems,
+            notificationStage: "completion");
 
         cycle.CompensationGems = compGems;
         cycle.CompensationSent = compGems > 0;
@@ -487,7 +489,8 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
                     type: "Maintenance",
                     title: $"{active.Title} (In 15 Minutes)",
                     message: $"Server maintenance begins in less than 15 minutes at {active.ScheduledStartUtc:yyyy-MM-dd HH:mm} UTC. Please finish your current activities.",
-                    expiresAt: active.ScheduledStartUtc.AddHours(6));
+                    expiresAt: active.ScheduledStartUtc.AddDays(30),
+                    notificationStage: "schedule");
                 await SafeBroadcastLobbyAsync("OnMaintenanceNotice", new
                 {
                     cycleId = active.Id,
@@ -505,7 +508,8 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
                     type: "Maintenance",
                     title: $"{active.Title} (In 24 Hours)",
                     message: $"Reminder: {active.NoticeMessage}",
-                    expiresAt: active.ScheduledStartUtc.AddHours(6));
+                    expiresAt: active.ScheduledStartUtc.AddDays(30),
+                    notificationStage: "schedule");
                 await SafeBroadcastLobbyAsync("OnMaintenanceNotice", new
                 {
                     cycleId = active.Id,
@@ -644,7 +648,8 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
         string title,
         string message,
         DateTime? expiresAt,
-        int rewardGems = 0)
+        int rewardGems = 0,
+        string notificationStage = "schedule")
     {
         var profiles = await _profileRepo.GetAllAsync();
         int updated = 0;
@@ -653,7 +658,7 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
             if (string.IsNullOrWhiteSpace(profile.PlayerId)) continue;
             await _gameNotificationService.UpsertMaintenanceNotificationAsync(
                 profile.PlayerId,
-                cycle.Id,
+                $"{cycle.Id}:{notificationStage}",
                 type,
                 title,
                 message,

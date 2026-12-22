@@ -33,39 +33,6 @@ public class GameNotificationService : IGameNotificationService
             .OrderByDescending(n => n.CreatedAt)
             .ToList();
 
-        // Merge legacy separate compensation mail + admin announcement into the same
-        // player-specific, claimable notification when both were created by the old flow.
-        var hiddenAnnouncementIds = new HashSet<string>();
-        var legacyRewardMails = ordered.Where(n => n.PlayerId == playerId
-            && n.RewardGems > 0
-            && !string.IsNullOrWhiteSpace(n.MaintenanceCycleId)).ToList();
-        foreach (var rewardMail in legacyRewardMails)
-        {
-            string compensationLine = $"Maintenance Compensation: {rewardMail.RewardGems} Gems is available to claim in your Mailbox.";
-            var announcement = ordered.FirstOrDefault(n =>
-            {
-                bool isBroadcastAnnouncement = (string.IsNullOrEmpty(n.PlayerId) || n.PlayerId == "*")
-                    && string.Equals(n.Type, "Announcement", StringComparison.OrdinalIgnoreCase);
-                double minutesApart = Math.Abs((n.CreatedAt - rewardMail.CreatedAt).TotalMinutes);
-                bool sameAdminTitle = string.Equals(n.Title?.Trim(), rewardMail.Title?.Trim(), StringComparison.OrdinalIgnoreCase);
-                bool hasLegacyRewardLine = (n.Message ?? string.Empty).Contains(compensationLine, StringComparison.Ordinal);
-                return isBroadcastAnnouncement && minutesApart <= 30 && (sameAdminTitle || hasLegacyRewardLine);
-            });
-
-            if (announcement == null) continue;
-
-            rewardMail.Type = announcement.Type;
-            rewardMail.Title = announcement.Title;
-            rewardMail.Message = announcement.Message;
-            if (!(rewardMail.Message ?? string.Empty).Contains("Maintenance Compensation", StringComparison.OrdinalIgnoreCase))
-                rewardMail.Message += $"\n\nMaintenance Compensation: {rewardMail.RewardGems} Gems is available to claim below.";
-            rewardMail.Read = false;
-            await _repository.UpdateAsync(rewardMail.Id, rewardMail);
-            hiddenAnnouncementIds.Add(announcement.Id);
-        }
-        if (hiddenAnnouncementIds.Count > 0)
-            ordered.RemoveAll(n => hiddenAnnouncementIds.Contains(n.Id));
-
         // Collapse legacy scheduled notice + 24h/15m reminders for the same maintenance title.
         var oldMaintenanceNotices = ordered
             .Where(n => (string.IsNullOrEmpty(n.PlayerId) || n.PlayerId == "*")

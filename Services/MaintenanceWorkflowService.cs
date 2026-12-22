@@ -351,7 +351,7 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
             : dto.AnnouncementTitle.Trim();
         string defaultBody = dto.UpdateGameVersion
             ? $"PactKeeper has been updated to v{targetVersion}. Please download the latest build to continue playing."
-            : "Scheduled server maintenance has completed. Thank you for your patience!";
+            : cycle.NoticeMessage;
         string announcementBody = string.IsNullOrWhiteSpace(patchNotes) ? defaultBody : patchNotes;
         if (compGems > 0)
             announcementBody += $"\n\nMaintenance Compensation: {compGems} Gems is available to claim below.";

@@ -43,17 +43,22 @@ public class GameNotificationService : IGameNotificationService
         {
             string compensationLine = $"Maintenance Compensation: {rewardMail.RewardGems} Gems is available to claim in your Mailbox.";
             var announcement = ordered.FirstOrDefault(n =>
-                (string.IsNullOrEmpty(n.PlayerId) || n.PlayerId == "*")
-                && string.Equals(n.Type, "Announcement", StringComparison.OrdinalIgnoreCase)
-                && n.CreatedAt >= rewardMail.CreatedAt
-                && n.CreatedAt <= rewardMail.CreatedAt.AddMinutes(30)
-                && (n.Message ?? string.Empty).Contains(compensationLine, StringComparison.Ordinal));
+            {
+                bool isBroadcastAnnouncement = (string.IsNullOrEmpty(n.PlayerId) || n.PlayerId == "*")
+                    && string.Equals(n.Type, "Announcement", StringComparison.OrdinalIgnoreCase);
+                double minutesApart = Math.Abs((n.CreatedAt - rewardMail.CreatedAt).TotalMinutes);
+                bool sameAdminTitle = string.Equals(n.Title?.Trim(), rewardMail.Title?.Trim(), StringComparison.OrdinalIgnoreCase);
+                bool hasLegacyRewardLine = (n.Message ?? string.Empty).Contains(compensationLine, StringComparison.Ordinal);
+                return isBroadcastAnnouncement && minutesApart <= 30 && (sameAdminTitle || hasLegacyRewardLine);
+            });
 
             if (announcement == null) continue;
 
             rewardMail.Type = announcement.Type;
             rewardMail.Title = announcement.Title;
             rewardMail.Message = announcement.Message;
+            if (!(rewardMail.Message ?? string.Empty).Contains("Maintenance Compensation", StringComparison.OrdinalIgnoreCase))
+                rewardMail.Message += $"\n\nMaintenance Compensation: {rewardMail.RewardGems} Gems is available to claim below.";
             rewardMail.Read = false;
             await _repository.UpdateAsync(rewardMail.Id, rewardMail);
             hiddenAnnouncementIds.Add(announcement.Id);
@@ -124,6 +129,7 @@ public class GameNotificationService : IGameNotificationService
 
         if (string.IsNullOrEmpty(notif.PlayerId) || notif.PlayerId == "*")
         {
+            notif.ReadByPlayerIds ??= [];
             if (!notif.ReadByPlayerIds.Contains(playerId))
             {
                 notif.ReadByPlayerIds.Add(playerId);
@@ -153,6 +159,7 @@ public class GameNotificationService : IGameNotificationService
 
         foreach (var notif in globalNotifs.Where(n => n.ExpiresAt == null || n.ExpiresAt > now))
         {
+            notif.ReadByPlayerIds ??= [];
             notif.ReadByPlayerIds.Add(playerId);
             await _repository.UpdateAsync(notif.Id, notif);
         }

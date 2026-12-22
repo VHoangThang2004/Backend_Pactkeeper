@@ -34,7 +34,7 @@ public class GameNotificationController(
         var list = await _gameNotificationService.GetPlayerGameNotificationsAsync(playerId);
         var result = list.Select(n =>
         {
-            var isRead = n.PlayerId == playerId ? n.Read : n.ReadByPlayerIds.Contains(playerId);
+            var isRead = n.PlayerId == playerId ? n.Read : n.ReadByPlayerIds?.Contains(playerId) == true;
             return new GameNotificationDto(
                 n.Id,
                 n.Type,

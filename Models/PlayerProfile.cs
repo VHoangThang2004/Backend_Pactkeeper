@@ -25,6 +25,8 @@ public class PlayerProfile
     public bool IsMaxLevel => Level >= PlayerLevelProgression.MaxLevel;
     public int Gold { get; set; } = 0;
     public int Gems { get; set; } = 0;
+    /// <summary>Maintenance reward notification IDs atomically claimed by this player.</summary>
+    public List<string> ClaimedMaintenanceNotificationIds { get; set; } = new();
     public int Rating { get; set; } = 0;
     public int RankTier { get; set; } = 0;
     public int RankWins { get; set; } = 0;

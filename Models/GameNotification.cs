@@ -3,6 +3,7 @@ using MongoDB.Bson.Serialization.Attributes;
 
 namespace GameInventoryApi.Models;
 
+[BsonIgnoreExtraElements]
 public class GameNotification
 {
     [BsonId]
@@ -36,4 +37,13 @@ public class GameNotification
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public DateTime? ExpiresAt { get; set; }
+
+    /// <summary>Optional maintenance-cycle key used to prevent duplicate reward mails on retries.</summary>
+    public string? MaintenanceCycleId { get; set; }
+
+    /// <summary>Maintenance compensation attached to this player-specific mail.</summary>
+    public int RewardGems { get; set; }
+
+    [BsonIgnore]
+    public bool IsClaimed { get; set; }
 }

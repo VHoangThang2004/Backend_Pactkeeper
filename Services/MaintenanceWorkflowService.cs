@@ -344,24 +344,27 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
             updatedVersion = await _versionService.GetVersionConfigAsync();
         }
 
-        // 4. Optional idempotent server-wide maintenance compensation (Gems / Gold)
+        // 4. Create one idempotent claimable Gems reward mail per player
         int compensationRecipients = 0;
         int compGems = Math.Max(0, dto.CompensationGems);
-        int compGold = Math.Max(0, dto.CompensationGold);
-        if ((compGems > 0 || compGold > 0) && !cycle.CompensationSent)
+        if (compGems > 0 && !cycle.CompensationSent)
         {
             var profiles = await _profileRepo.GetAllAsync();
             foreach (var profile in profiles)
             {
                 if (string.IsNullOrEmpty(profile.Id)) continue;
-                profile.Gems += compGems;
-                profile.Gold += compGold;
-                await _profileRepo.UpdateAsync(profile.Id, profile);
+                await _gameNotificationService.CreateGameNotificationAsync(
+                    playerId: profile.PlayerId,
+                    type: "Announcement",
+                    title: "Maintenance Compensation",
+                    message: $"Thank you for your patience during maintenance. Claim your compensation below.",
+                    expiresAt: DateTime.UtcNow.AddDays(30),
+                    rewardGems: compGems,
+                    maintenanceCycleId: cycle.Id);
                 compensationRecipients++;
             }
 
             cycle.CompensationGems = compGems;
-            cycle.CompensationGold = compGold;
             cycle.CompensationSent = true;
             cycle.CompensationRecipientCount = compensationRecipients;
         }
@@ -372,7 +375,7 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
             : dto.AnnouncementTitle.Trim();
 
         string giftSummary = compensationRecipients > 0
-            ? $"\n\nMaintenance Compensation: {(compGems > 0 ? $"{compGems} Gems" : "")}{(compGems > 0 && compGold > 0 ? " + " : "")}{(compGold > 0 ? $"{compGold} Gold" : "")} delivered to all players."
+            ? $"\n\nMaintenance Compensation: {compGems} Gems is available to claim in your Mailbox."
             : string.Empty;
 
         string defaultBody = dto.UpdateGameVersion

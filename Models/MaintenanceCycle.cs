@@ -1,5 +1,6 @@
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
+using System.Text.Json.Serialization;
 
 namespace GameInventoryApi.Models;
 
@@ -59,6 +60,7 @@ public class MaintenanceCycle
     /// Optional global server-wide maintenance compensation (idempotent per cycle).
     /// </summary>
     public int CompensationGems { get; set; }
+    [JsonIgnore]
     public int CompensationGold { get; set; }
     public bool CompensationSent { get; set; }
     public int CompensationRecipientCount { get; set; }

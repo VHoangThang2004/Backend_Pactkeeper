@@ -1,4 +1,5 @@
 using GameInventoryApi.Models;
+using System.Text.Json.Serialization;
 
 namespace GameInventoryApi.DTOs;
 
@@ -44,6 +45,8 @@ public class PublishMaintenancePatchDto
     public string? AnnouncementTitle { get; set; }
     public bool ApplyActiveDraft { get; set; } = true;
     public int CompensationGems { get; set; } = 0;
+    [JsonIgnore]
+    // Kept for source compatibility with older admin tooling; ignored by the API.
     public int CompensationGold { get; set; } = 0;
 }
 

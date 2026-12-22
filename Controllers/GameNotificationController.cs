@@ -42,7 +42,10 @@ public class GameNotificationController(
                 n.Message,
                 isRead,
                 isRead,
-                n.CreatedAt
+                n.CreatedAt,
+                n.RewardGems,
+                n.RewardGems > 0,
+                n.IsClaimed
             );
         }).ToList();
 
@@ -71,6 +74,21 @@ public class GameNotificationController(
 
         await _gameNotificationService.MarkAllAsReadAsync(playerId);
         return Ok();
+    }
+
+    // POST /api/game-notification/{id}/claim
+    [HttpPost("{id}/claim")]
+    [Authorize(Roles = "Player")]
+    public async Task<IActionResult> ClaimMaintenanceReward(string id)
+    {
+        var playerId = GetPlayerId();
+        if (playerId == null) return Unauthorized(new { message = "No PlayerId claim found in token." });
+
+        var result = await _gameNotificationService.ClaimMaintenanceRewardAsync(playerId, id);
+        if (!result.Success)
+            return NotFound(new { message = result.Message });
+
+        return Ok(result);
     }
 
     // POST /api/game-notification (Admin broadcast or targeted player moderation warning)
@@ -106,7 +124,10 @@ public class GameNotificationController(
             notif.Message,
             notif.Read,
             notif.Read,
-            notif.CreatedAt
+            notif.CreatedAt,
+            notif.RewardGems,
+            notif.RewardGems > 0,
+            notif.IsClaimed
         ));
     }
 }
@@ -118,7 +139,10 @@ public record GameNotificationDto(
     string Message,
     bool Read,
     bool IsRead,
-    DateTime CreatedAt
+    DateTime CreatedAt,
+    int RewardGems,
+    bool IsClaimable,
+    bool IsClaimed
 );
 
 public class CreateGameNotificationRequestDto

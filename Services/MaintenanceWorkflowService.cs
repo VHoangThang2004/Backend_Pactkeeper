@@ -1,3 +1,4 @@
+using GameInventoryApi.Data;
 using GameInventoryApi.DTOs;
 using GameInventoryApi.Hubs;
 using GameInventoryApi.Models;
@@ -332,7 +333,9 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
             {
                 LatestVersion = targetVersion,
                 MinSupportedVersion = targetVersion,
-                DownloadUrl = string.IsNullOrWhiteSpace(downloadUrl) ? previousVersionCfg.DownloadUrl : downloadUrl,
+                DownloadUrl = string.IsNullOrWhiteSpace(downloadUrl)
+                    ? OfficialGameVersions.CanonicalDownloadUrl
+                    : downloadUrl,
                 PatchNotes = patchNotes
             }, actor);
         }
@@ -487,10 +490,52 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
 
         var now = DateTime.UtcNow;
 
-        if (string.Equals(active.Status, "SCHEDULED", StringComparison.OrdinalIgnoreCase)
-            && now >= active.ScheduledStartUtc)
+        if (string.Equals(active.Status, "SCHEDULED", StringComparison.OrdinalIgnoreCase))
         {
-            await StartDrainAsync(active.Id, "MaintenanceScheduler");
+            if (now >= active.ScheduledStartUtc)
+            {
+                await StartDrainAsync(active.Id, "MaintenanceScheduler");
+                return;
+            }
+
+            // Automated T-24h and T-15m advance maintenance reminders (idempotent)
+            var remaining = active.ScheduledStartUtc - now;
+            if (remaining <= TimeSpan.FromMinutes(15) && active.Notification15mSentAtUtc == null)
+            {
+                await _gameNotificationService.CreateGameNotificationAsync(
+                    playerId: null,
+                    type: "Maintenance",
+                    title: $"{active.Title} (In 15 Minutes)",
+                    message: $"Server maintenance begins in less than 15 minutes at {active.ScheduledStartUtc:yyyy-MM-dd HH:mm} UTC. Please finish your current activities.",
+                    expiresAt: active.ScheduledStartUtc.AddHours(6));
+                await SafeBroadcastLobbyAsync("OnMaintenanceNotice", new
+                {
+                    cycleId = active.Id,
+                    reminder = "15m",
+                    title = active.Title,
+                    scheduledStartUtc = active.ScheduledStartUtc
+                });
+                active.Notification15mSentAtUtc = now;
+                await _cycleRepo.UpdateAsync(active.Id, active);
+            }
+            else if (remaining <= TimeSpan.FromHours(24) && remaining > TimeSpan.FromMinutes(15) && active.Notification24hSentAtUtc == null)
+            {
+                await _gameNotificationService.CreateGameNotificationAsync(
+                    playerId: null,
+                    type: "Maintenance",
+                    title: $"{active.Title} (In 24 Hours)",
+                    message: $"Reminder: {active.NoticeMessage}",
+                    expiresAt: active.ScheduledStartUtc.AddHours(6));
+                await SafeBroadcastLobbyAsync("OnMaintenanceNotice", new
+                {
+                    cycleId = active.Id,
+                    reminder = "24h",
+                    title = active.Title,
+                    scheduledStartUtc = active.ScheduledStartUtc
+                });
+                active.Notification24hSentAtUtc = now;
+                await _cycleRepo.UpdateAsync(active.Id, active);
+            }
             return;
         }
 

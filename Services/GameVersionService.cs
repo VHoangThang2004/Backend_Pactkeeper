@@ -31,7 +31,7 @@ public class GameVersionService : IGameVersionService
             {
                 LatestVersion = latestOfficial.Version,
                 MinSupportedVersion = OfficialGameVersions.DefaultMinSupportedVersion,
-                DownloadUrl = latestOfficial.DownloadUrl,
+                DownloadUrl = OfficialGameVersions.CanonicalDownloadUrl,
                 PatchNotes = latestOfficial.PatchNotes,
                 UpdatedAt = latestOfficial.ReleasedAtUtc,
                 BalanceWindowStartUtc = latestOfficial.ReleasedAtUtc,
@@ -55,7 +55,9 @@ public class GameVersionService : IGameVersionService
         string nextVersion = dto.LatestVersion.Trim();
         // Mandatory update policy (Flow 5 Stage 6): players must always play the latest published build.
         string minSupported = nextVersion;
-        string downloadUrl = dto.DownloadUrl ?? string.Empty;
+        string downloadUrl = string.IsNullOrWhiteSpace(dto.DownloadUrl)
+            ? OfficialGameVersions.CanonicalDownloadUrl
+            : dto.DownloadUrl.Trim();
         string patchNotes = dto.PatchNotes ?? string.Empty;
 
         if (config == null)
@@ -131,7 +133,7 @@ public class GameVersionService : IGameVersionService
             {
                 LatestVersion = latestOfficial.Version,
                 MinSupportedVersion = OfficialGameVersions.DefaultMinSupportedVersion,
-                DownloadUrl = latestOfficial.DownloadUrl,
+                DownloadUrl = OfficialGameVersions.CanonicalDownloadUrl,
                 PatchNotes = latestOfficial.PatchNotes,
                 UpdatedAt = latestOfficial.ReleasedAtUtc,
                 BalanceWindowStartUtc = now,

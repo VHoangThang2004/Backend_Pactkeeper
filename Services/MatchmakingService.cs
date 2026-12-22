@@ -8,16 +8,19 @@ public class MatchmakingService : BackgroundService
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ServerConfig _serverConfig;
     private readonly ITechnicalDiagnosticsService _diagnosticsService;
+    private readonly ServerState _serverState;
     private readonly HashSet<int> _activePorts = new();
 
     public MatchmakingService(
         IServiceScopeFactory scopeFactory,
         IOptions<ServerConfig> serverConfig,
-        ITechnicalDiagnosticsService diagnosticsService)
+        ITechnicalDiagnosticsService diagnosticsService,
+        ServerState serverState)
     {
         _scopeFactory = scopeFactory;
         _serverConfig = serverConfig.Value;
         _diagnosticsService = diagnosticsService;
+        _serverState = serverState;
     }
 
     // -------------------------------------------------------
@@ -467,6 +470,12 @@ public class MatchmakingService : BackgroundService
         int sceneId,
         string? sceneMapId = null)
     {
+        if (_serverState.MatchmakingBlocked)
+        {
+            Console.WriteLine("[Matchmaking] Blocked story match spawn while server is in maintenance/drain mode.");
+            return null;
+        }
+
         int port = await GetNextAvailablePortAsync();
         if (port == -1)
         {
@@ -530,6 +539,12 @@ public class MatchmakingService : BackgroundService
         string player1Id,
         string player2Id)
     {
+        if (_serverState.MatchmakingBlocked)
+        {
+            Console.WriteLine("[Matchmaking] Blocked friendly match spawn while server is in maintenance/drain mode.");
+            return null;
+        }
+
         int port = await GetNextAvailablePortAsync();
         if (port == -1)
         {

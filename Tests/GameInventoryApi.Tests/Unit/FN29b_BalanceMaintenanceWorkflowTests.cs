@@ -434,4 +434,50 @@ public class FN29b_BalanceMaintenanceWorkflowTests
         Assert.NotNull(adminResp);
         Assert.Equal(200, adminCode);
     }
+
+    [Fact]
+    public async Task MatchmakingService_BlocksStoryAndFriendlyMatches_WhenMaintenanceBlocked()
+    {
+        var h = new Harness();
+        h.ServerState.MatchmakingBlocked = true;
+
+        var scopeFactoryMock = new Mock<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>();
+        var diagMock = new Mock<ITechnicalDiagnosticsService>();
+        var matchmaker = new MatchmakingService(
+            scopeFactoryMock.Object,
+            Options.Create(new ServerConfig()),
+            diagMock.Object,
+            h.ServerState);
+
+        var storyMatch = await matchmaker.CreateStoryMatchAsync(h.MatchSessionMock.Object, "p1", 1, 1);
+        var friendlyMatch = await matchmaker.CreateFriendlyMatchAsync(h.MatchSessionMock.Object, "p1", "p2");
+
+        Assert.Null(storyMatch);
+        Assert.Null(friendlyMatch);
+    }
+
+    [Fact]
+    public async Task Scheduler_Sends24hAnd15mReminders_Idempotently()
+    {
+        var h = new Harness();
+
+        // Schedule 10 minutes ahead -> should trigger 15m reminder once
+        var scheduled = await h.MaintenanceService.ScheduleMaintenanceAsync(new ScheduleMaintenanceDto
+        {
+            Title = "Patch Maintenance",
+            NoticeMessage = "Scheduled maintenance soon.",
+            ScheduledStartUtc = DateTime.UtcNow.AddMinutes(10),
+            MaxDrainMinutes = 30,
+            BroadcastAdvanceNotice = false
+        }, "admin_1");
+
+        await h.MaintenanceService.ProcessScheduledTransitionsAsync();
+        await h.MaintenanceService.ProcessScheduledTransitionsAsync(); // second tick must be idempotent
+
+        var updated = await h.Cycles.GetByIdAsync(scheduled.Id);
+        Assert.NotNull(updated!.Notification15mSentAtUtc);
+        var notifs = await h.GameNotifications.GetAllAsync();
+        Assert.Single(notifs);
+        Assert.Contains("15 Minutes", notifs[0].Title);
+    }
 }

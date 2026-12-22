@@ -15,19 +15,22 @@ public class StoryController : ControllerBase
     private readonly IMatchHistoryService _historyService;
     private readonly MatchmakingService _matchmakingService;
     private readonly IChapterConfigService _chapterConfigService;
+    private readonly ServerState _serverState;
 
     public StoryController(
         IStoryProgressService storyService,
         IMatchSessionService matchService,
         IMatchHistoryService historyService,
         MatchmakingService matchmakingService,
-        IChapterConfigService chapterConfigService)
+        IChapterConfigService chapterConfigService,
+        ServerState serverState)
     {
         _storyService = storyService;
         _matchService = matchService;
         _historyService = historyService;
         _matchmakingService = matchmakingService;
         _chapterConfigService = chapterConfigService;
+        _serverState = serverState;
     }
 
     // -------------------------------------------------------
@@ -308,7 +311,11 @@ public class StoryController : ControllerBase
             _matchService, playerId, current.ChapterId, current.SceneId, scene.MapId);
 
         if (match == null)
+        {
+            if (_serverState.MatchmakingBlocked)
+                return StatusCode(503, new { code = "maintenance_active", message = "Server is currently under maintenance." });
             return StatusCode(503, "No server ports available.");
+        }
 
         return Ok(new StoryMatchResponseDto(match.MatchId, match.ServerIp, match.ServerPort));
     }
@@ -375,7 +382,11 @@ public class StoryController : ControllerBase
             _matchService, playerId, request.ChapterId, request.SceneId, scene.MapId);
 
         if (match == null)
+        {
+            if (_serverState.MatchmakingBlocked)
+                return StatusCode(503, new { code = "maintenance_active", message = "Server is currently under maintenance." });
             return StatusCode(503, "No server ports available.");
+        }
 
         return Ok(new StoryMatchSelectResponseDto(
             match.MatchId,

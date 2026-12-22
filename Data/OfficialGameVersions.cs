@@ -10,6 +10,8 @@ public static class OfficialGameVersions
 {
     public const string LatestOfficialVersion = "0.912";
     public const string DefaultMinSupportedVersion = LatestOfficialVersion;
+    public const string CanonicalDownloadUrl =
+        "https://github.com/VHoangThang2004/Unity_Pactkeeper/releases/latest/download/Pactkeeper-windows.zip";
 
     private static DateTime VnDateToUtc(int year, int month, int day)
         => new DateTime(year, month, day, 0, 0, 0, DateTimeKind.Utc).AddHours(-7);

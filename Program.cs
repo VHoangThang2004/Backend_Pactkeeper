@@ -367,6 +367,52 @@ app.Use(async (context, next) =>
 
 app.UseAuthentication();
 app.UseAuthorization();
+
+// Backward-compatible client version gate: only enforces 426 Upgrade Required when a Player client
+// explicitly sends the X-Client-Version header and it is older than MinSupportedVersion.
+app.Use(async (context, next) =>
+{
+    var clientVersionRaw = context.Request.Headers["X-Client-Version"].FirstOrDefault()?.Trim();
+    if (!string.IsNullOrEmpty(clientVersionRaw))
+    {
+        var path = context.Request.Path.Value ?? string.Empty;
+        bool isBypassPath =
+            path.StartsWith("/api/system", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("/api/admin", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("/api/auth", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("/swagger", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("/hubs", StringComparison.OrdinalIgnoreCase);
+
+        bool isStaffOrServer = context.User?.Identity?.IsAuthenticated == true &&
+            !string.Equals(
+                AdminSecurityHelper.NormalizeRoleName(context.User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value ?? "Player"),
+                "Player",
+                StringComparison.OrdinalIgnoreCase);
+
+        if (!isBypassPath && !isStaffOrServer)
+        {
+            var versionSvc = context.RequestServices.GetRequiredService<IGameVersionService>();
+            var cfg = await versionSvc.GetVersionConfigAsync();
+            if (!string.IsNullOrWhiteSpace(cfg.MinSupportedVersion) &&
+                CompareVersionStrings(clientVersionRaw, cfg.MinSupportedVersion) < 0)
+            {
+                context.Response.StatusCode = StatusCodes.Status426UpgradeRequired;
+                context.Response.ContentType = "application/json";
+                await context.Response.WriteAsJsonAsync(new
+                {
+                    code = "client_update_required",
+                    message = "A newer version of PactKeeper is required to play.",
+                    minSupportedVersion = cfg.MinSupportedVersion,
+                    latestVersion = cfg.LatestVersion,
+                    downloadUrl = cfg.DownloadUrl
+                });
+                return;
+            }
+        }
+    }
+    await next();
+});
+
 app.MapControllers();
 app.MapHub<SupportHub>("/hubs/support");
 app.MapHub<LobbyHub>("/hubs/lobby");
@@ -375,6 +421,24 @@ using (var scope = app.Services.CreateScope())
 {
     var database = scope.ServiceProvider.GetRequiredService<IMongoDatabase>();
     await SeedData.InitializeAsync(database);
+
+    // Sync in-memory ServerState gates from persisted SystemConfig.MaintenanceMode so maintenance survives restarts
+    try
+    {
+        var sysConfigSvc = scope.ServiceProvider.GetRequiredService<ISystemConfigService>();
+        var sysCfg = await sysConfigSvc.GetConfigAsync();
+        if (sysCfg != null && sysCfg.MaintenanceMode)
+        {
+            var serverState = scope.ServiceProvider.GetRequiredService<ServerState>();
+            serverState.LoginBlocked = true;
+            serverState.MatchmakingBlocked = true;
+            Console.WriteLine("[Startup] Restored MaintenanceMode gates (LoginBlocked=true, MatchmakingBlocked=true) from SystemConfig.");
+        }
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"[Startup] Warning: Failed to sync MaintenanceMode gates: {ex.Message}");
+    }
 
     // On first startup with empty BalanceVersionSnapshots, auto-backfill closed official release windows (0.901 -> 0.911)
     try
@@ -399,3 +463,17 @@ Console.WriteLine("REST API     → http://localhost:5276/swagger");
 
 
 app.Run();
+
+static int CompareVersionStrings(string left, string right)
+{
+    var lParts = left.TrimStart('v', 'V').Split('.');
+    var rParts = right.TrimStart('v', 'V').Split('.');
+    int maxLen = Math.Max(lParts.Length, rParts.Length);
+    for (int i = 0; i < maxLen; i++)
+    {
+        int lVal = i < lParts.Length && int.TryParse(lParts[i], out var lv) ? lv : 0;
+        int rVal = i < rParts.Length && int.TryParse(rParts[i], out var rv) ? rv : 0;
+        if (lVal != rVal) return lVal.CompareTo(rVal);
+    }
+    return 0;
+}

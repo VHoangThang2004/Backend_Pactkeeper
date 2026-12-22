@@ -36,6 +36,8 @@ public class MaintenanceCycle
     public DateTime? DrainStartedAtUtc { get; set; }
     public DateTime? DrainDeadlineUtc { get; set; }
     public DateTime? PlayersKickedAtUtc { get; set; }
+    public DateTime? Notification24hSentAtUtc { get; set; }
+    public DateTime? Notification15mSentAtUtc { get; set; }
 
     public int KickedPlayerCount { get; set; }
     public int ForceStoppedMatchCount { get; set; }

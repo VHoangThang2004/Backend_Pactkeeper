@@ -33,6 +33,61 @@ public class GameNotificationService : IGameNotificationService
             .OrderByDescending(n => n.CreatedAt)
             .ToList();
 
+        // Merge legacy separate compensation mail + admin announcement into the same
+        // player-specific, claimable notification when both were created by the old flow.
+        var hiddenAnnouncementIds = new HashSet<string>();
+        var legacyRewardMails = ordered.Where(n => n.PlayerId == playerId
+            && n.RewardGems > 0
+            && !string.IsNullOrWhiteSpace(n.MaintenanceCycleId)).ToList();
+        foreach (var rewardMail in legacyRewardMails)
+        {
+            string compensationLine = $"Maintenance Compensation: {rewardMail.RewardGems} Gems is available to claim in your Mailbox.";
+            var announcement = ordered.FirstOrDefault(n =>
+                (string.IsNullOrEmpty(n.PlayerId) || n.PlayerId == "*")
+                && string.Equals(n.Type, "Announcement", StringComparison.OrdinalIgnoreCase)
+                && n.CreatedAt >= rewardMail.CreatedAt
+                && n.CreatedAt <= rewardMail.CreatedAt.AddMinutes(30)
+                && (n.Message ?? string.Empty).Contains(compensationLine, StringComparison.Ordinal));
+
+            if (announcement == null) continue;
+
+            rewardMail.Type = announcement.Type;
+            rewardMail.Title = announcement.Title;
+            rewardMail.Message = announcement.Message;
+            rewardMail.Read = false;
+            await _repository.UpdateAsync(rewardMail.Id, rewardMail);
+            hiddenAnnouncementIds.Add(announcement.Id);
+        }
+        if (hiddenAnnouncementIds.Count > 0)
+            ordered.RemoveAll(n => hiddenAnnouncementIds.Contains(n.Id));
+
+        // Collapse legacy scheduled notice + 24h/15m reminders for the same maintenance title.
+        var oldMaintenanceNotices = ordered
+            .Where(n => (string.IsNullOrEmpty(n.PlayerId) || n.PlayerId == "*")
+                && string.Equals(n.Type, "Maintenance", StringComparison.OrdinalIgnoreCase))
+            .GroupBy(n => GetMaintenanceNoticeKey(n.Title));
+        var duplicateMaintenanceIds = new HashSet<string>();
+        foreach (var group in oldMaintenanceNotices)
+        {
+            var chronological = group.OrderBy(n => n.CreatedAt).ToList();
+            int start = 0;
+            while (start < chronological.Count)
+            {
+                int end = start;
+                while (end + 1 < chronological.Count
+                    && chronological[end + 1].CreatedAt - chronological[start].CreatedAt <= TimeSpan.FromHours(48))
+                {
+                    end++;
+                }
+
+                for (int i = start; i < end; i++)
+                    duplicateMaintenanceIds.Add(chronological[i].Id);
+                start = end + 1;
+            }
+        }
+        if (duplicateMaintenanceIds.Count > 0)
+            ordered.RemoveAll(n => duplicateMaintenanceIds.Contains(n.Id));
+
         var profile = _profileRepository == null
             ? null
             : await _profileRepository.GetByFilterAsync(p => p.PlayerId == playerId);
@@ -41,6 +96,18 @@ public class GameNotificationService : IGameNotificationService
             notification.IsClaimed = notification.RewardGems <= 0
                 || claimed.Contains(notification.Id);
         return ordered;
+    }
+
+    private static string GetMaintenanceNoticeKey(string? title)
+    {
+        string value = (title ?? string.Empty).Trim();
+        string[] suffixes = { " (In 15 Minutes)", " (In 24 Hours)" };
+        foreach (var suffix in suffixes)
+        {
+            if (value.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                return value[..^suffix.Length].Trim();
+        }
+        return value;
     }
 
     public async Task<bool> MarkAsReadAsync(string playerId, string notificationId)
@@ -125,6 +192,40 @@ public class GameNotificationService : IGameNotificationService
 
         await _repository.CreateAsync(notif);
         return notif;
+    }
+
+    public async Task<GameNotification> UpsertMaintenanceNotificationAsync(
+        string playerId,
+        string maintenanceCycleId,
+        string type,
+        string title,
+        string message,
+        DateTime? expiresAt = null,
+        int rewardGems = 0)
+    {
+        var existing = await _repository.GetByFilterAsync(n =>
+            n.PlayerId == playerId && n.MaintenanceCycleId == maintenanceCycleId);
+
+        if (existing == null)
+        {
+            return await CreateGameNotificationAsync(
+                playerId,
+                type,
+                title,
+                message,
+                expiresAt,
+                rewardGems,
+                maintenanceCycleId);
+        }
+
+        existing.Type = type;
+        existing.Title = title;
+        existing.Message = message;
+        existing.ExpiresAt = expiresAt;
+        existing.RewardGems = Math.Max(0, rewardGems);
+        existing.Read = false;
+        await _repository.UpdateAsync(existing.Id, existing);
+        return existing;
     }
 
     public async Task<ClaimMaintenanceRewardResult> ClaimMaintenanceRewardAsync(string playerId, string notificationId)

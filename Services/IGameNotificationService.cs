@@ -15,6 +15,14 @@ public interface IGameNotificationService
         DateTime? expiresAt = null,
         int rewardGems = 0,
         string? maintenanceCycleId = null);
+    Task<GameNotification> UpsertMaintenanceNotificationAsync(
+        string playerId,
+        string maintenanceCycleId,
+        string type,
+        string title,
+        string message,
+        DateTime? expiresAt = null,
+        int rewardGems = 0);
     Task<ClaimMaintenanceRewardResult> ClaimMaintenanceRewardAsync(string playerId, string notificationId);
 }
 

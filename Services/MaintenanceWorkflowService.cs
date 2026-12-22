@@ -161,8 +161,8 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
 
         if (dto.BroadcastAdvanceNotice)
         {
-            await _gameNotificationService.CreateGameNotificationAsync(
-                playerId: null,
+            await UpsertMaintenanceNotificationsAsync(
+                cycle,
                 type: "Maintenance",
                 title: cycle.Title,
                 message: cycle.NoticeMessage,
@@ -344,52 +344,29 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
             updatedVersion = await _versionService.GetVersionConfigAsync();
         }
 
-        // 4. Create one idempotent claimable Gems reward mail per player
-        int compensationRecipients = 0;
+        // 4. Update the existing maintenance mail and attach the claimable Gems reward
         int compGems = Math.Max(0, dto.CompensationGems);
-        if (compGems > 0 && !cycle.CompensationSent)
-        {
-            var profiles = await _profileRepo.GetAllAsync();
-            foreach (var profile in profiles)
-            {
-                if (string.IsNullOrEmpty(profile.Id)) continue;
-                await _gameNotificationService.CreateGameNotificationAsync(
-                    playerId: profile.PlayerId,
-                    type: "Announcement",
-                    title: "Maintenance Compensation",
-                    message: $"Thank you for your patience during maintenance. Claim your compensation below.",
-                    expiresAt: DateTime.UtcNow.AddDays(30),
-                    rewardGems: compGems,
-                    maintenanceCycleId: cycle.Id);
-                compensationRecipients++;
-            }
-
-            cycle.CompensationGems = compGems;
-            cycle.CompensationSent = true;
-            cycle.CompensationRecipientCount = compensationRecipients;
-        }
-
-        // 5. Broadcast post-maintenance announcement / patch notes to all players
         string announcementTitle = string.IsNullOrWhiteSpace(dto.AnnouncementTitle)
             ? (dto.UpdateGameVersion ? $"Patch v{targetVersion} Update Notes" : "Maintenance Completed")
             : dto.AnnouncementTitle.Trim();
-
-        string giftSummary = compensationRecipients > 0
-            ? $"\n\nMaintenance Compensation: {compGems} Gems is available to claim in your Mailbox."
-            : string.Empty;
-
         string defaultBody = dto.UpdateGameVersion
             ? $"PactKeeper has been updated to v{targetVersion}. Please download the latest build to continue playing."
             : "Scheduled server maintenance has completed. Thank you for your patience!";
+        string announcementBody = string.IsNullOrWhiteSpace(patchNotes) ? defaultBody : patchNotes;
+        if (compGems > 0)
+            announcementBody += $"\n\nMaintenance Compensation: {compGems} Gems is available to claim below.";
 
-        string announcementBody = (string.IsNullOrWhiteSpace(patchNotes) ? defaultBody : patchNotes) + giftSummary;
-
-        await _gameNotificationService.CreateGameNotificationAsync(
-            playerId: null,
+        int compensationRecipients = await UpsertMaintenanceNotificationsAsync(
+            cycle,
             type: "Announcement",
             title: announcementTitle,
             message: announcementBody,
-            expiresAt: DateTime.UtcNow.AddDays(30));
+            expiresAt: DateTime.UtcNow.AddDays(30),
+            rewardGems: compGems);
+
+        cycle.CompensationGems = compGems;
+        cycle.CompensationSent = compGems > 0;
+        cycle.CompensationRecipientCount = compGems > 0 ? compensationRecipients : 0;
 
         var now = DateTime.UtcNow;
         cycle.PatchPublished = true;
@@ -505,8 +482,8 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
             var remaining = active.ScheduledStartUtc - now;
             if (remaining <= TimeSpan.FromMinutes(15) && active.Notification15mSentAtUtc == null)
             {
-                await _gameNotificationService.CreateGameNotificationAsync(
-                    playerId: null,
+                await UpsertMaintenanceNotificationsAsync(
+                    active,
                     type: "Maintenance",
                     title: $"{active.Title} (In 15 Minutes)",
                     message: $"Server maintenance begins in less than 15 minutes at {active.ScheduledStartUtc:yyyy-MM-dd HH:mm} UTC. Please finish your current activities.",
@@ -523,8 +500,8 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
             }
             else if (remaining <= TimeSpan.FromHours(24) && remaining > TimeSpan.FromMinutes(15) && active.Notification24hSentAtUtc == null)
             {
-                await _gameNotificationService.CreateGameNotificationAsync(
-                    playerId: null,
+                await UpsertMaintenanceNotificationsAsync(
+                    active,
                     type: "Maintenance",
                     title: $"{active.Title} (In 24 Hours)",
                     message: $"Reminder: {active.NoticeMessage}",
@@ -583,20 +560,21 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
             }
         }
 
-        int kickedPlayers = await _userSessionService.RevokeAllPlayerSessionsAsync();
         var now = DateTime.UtcNow;
 
         cycle.Status = "MAINTENANCE_ACTIVE";
         cycle.PlayersKickedAtUtc = now;
-        cycle.KickedPlayerCount = kickedPlayers;
         cycle.ForceStoppedMatchCount = forceStoppedCount;
         await _cycleRepo.UpdateAsync(cycle.Id, cycle);
 
-        // Immediately kick every connected player out of LobbyHub using both "SessionReplaced"
-        // (existing Unity Client force-logout handler) and server-side Context.Abort()
+        // Notify players with the maintenance-specific event before revoking tokens, then disconnect them.
         var connectedPlayerIds = _presenceTracker.GetAllOnlineStatuses().Keys.ToList();
         await KickConnectedPlayerGroupsAsync(connectedPlayerIds, cycle);
         _presenceTracker.ForceDisconnectAllPlayers();
+
+        int kickedPlayers = await _userSessionService.RevokeAllPlayerSessionsAsync();
+        cycle.KickedPlayerCount = kickedPlayers;
+        await _cycleRepo.UpdateAsync(cycle.Id, cycle);
 
         await SafeBroadcastLobbyAsync("OnMaintenanceForceLogout", new
         {
@@ -619,8 +597,6 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
             if (string.IsNullOrWhiteSpace(playerId)) continue;
             try
             {
-                // Unity Client listens to "SessionReplaced" to immediately log out and return to Login screen
-                await _lobbyHub.Clients.Group(playerId).SendAsync("SessionReplaced");
                 await _lobbyHub.Clients.Group(playerId).SendAsync("OnMaintenanceForceLogout", new
                 {
                     cycleId = cycle.Id,
@@ -660,6 +636,33 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
     {
         var all = await _matchSessionService.GetAllAsync() ?? [];
         return all.Where(m => LiveMatchStatuses.Contains(m.Status ?? string.Empty)).ToList();
+    }
+
+    private async Task<int> UpsertMaintenanceNotificationsAsync(
+        MaintenanceCycle cycle,
+        string type,
+        string title,
+        string message,
+        DateTime? expiresAt,
+        int rewardGems = 0)
+    {
+        var profiles = await _profileRepo.GetAllAsync();
+        int updated = 0;
+        foreach (var profile in profiles)
+        {
+            if (string.IsNullOrWhiteSpace(profile.PlayerId)) continue;
+            await _gameNotificationService.UpsertMaintenanceNotificationAsync(
+                profile.PlayerId,
+                cycle.Id,
+                type,
+                title,
+                message,
+                expiresAt,
+                rewardGems);
+            updated++;
+        }
+
+        return updated;
     }
 
     private async Task SetSystemMaintenanceModeAsync(

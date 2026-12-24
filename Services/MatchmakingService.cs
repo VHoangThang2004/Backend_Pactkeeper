@@ -617,9 +617,7 @@ public class MatchmakingService : BackgroundService
     private static string GetMapIdForScene(int chapterId, int sceneId) => (chapterId, sceneId) switch
     {
         (0, >= 1 and <= 12) => $"MD_PVE_C0S{sceneId}",
-        (1, 1) => "MD_PVE_C1S1",
-        (1, 2) => "MD_PVE_C1S2",
-        (1, 3) => "MD_PVE_C1S3",
+        (1, >= 1 and <= 5) => $"MD_PVE_C1S{sceneId}",
         (2, 1) => "MD_PVE_C2S1",
         (2, 2) => "MD_PVE_C2S2",
         (3, 1) => "MD_PVE_C3S1",

@@ -262,7 +262,7 @@ public static class SeedData
                     {
                         SceneId = 1,
                         Type = SceneType.Battle,
-                        Description = "1.1 - Shield of the Vanguard",
+                        Description = "1.1 - The Red Eye",
                         MapId = "MD_PVE_C1S1",
                         AutoResume = false,
                         AutoAdvance = true
@@ -271,7 +271,7 @@ public static class SeedData
                     {
                         SceneId = 2,
                         Type = SceneType.Battle,
-                        Description = "1.2 - Diagonal Calibration",
+                        Description = "1.2 - Out of Reach",
                         MapId = "MD_PVE_C1S2",
                         AutoResume = false,
                         AutoAdvance = true
@@ -280,8 +280,26 @@ public static class SeedData
                     {
                         SceneId = 3,
                         Type = SceneType.Battle,
-                        Description = "1.3 - Into the Firing Line",
+                        Description = "1.3 - Hold the Line",
                         MapId = "MD_PVE_C1S3",
+                        AutoResume = false,
+                        AutoAdvance = true
+                    },
+                    new SceneConfig
+                    {
+                        SceneId = 4,
+                        Type = SceneType.Battle,
+                        Description = "1.4 - Pick Your Team",
+                        MapId = "MD_PVE_C1S4",
+                        AutoResume = false,
+                        AutoAdvance = true
+                    },
+                    new SceneConfig
+                    {
+                        SceneId = 5,
+                        Type = SceneType.Battle,
+                        Description = "1.5 - Exam: The Iron Wall",
+                        MapId = "MD_PVE_C1S5",
                         AutoResume = false,
                         AutoAdvance = true
                     },

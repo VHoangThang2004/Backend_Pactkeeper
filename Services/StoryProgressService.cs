@@ -35,9 +35,18 @@ public class StoryProgressService : IStoryProgressService
         }
     }
 
-    private async Task EnsureGachaReadyForC0S4Async(string playerId, StoryProgress progress)
+    private async Task EnsureGachaReadyAsync(string playerId, StoryProgress progress)
     {
-        if (progress == null || progress.ChapterId != 0 || progress.SceneId != 4 || progress.IsCompleted)
+        if (progress == null || progress.ChapterId != 0 || progress.IsCompleted)
+            return;
+
+        // The gacha step is the first Dialogue scene of Chapter 0, whatever number it has in the config.
+        var chapter = await _chapterConfigService.GetByChapterIdAsync(0);
+        var gachaScene = chapter?.Scenes
+            .Where(s => s.Type == SceneType.Dialogue)
+            .OrderBy(s => s.SceneId)
+            .FirstOrDefault();
+        if (gachaScene == null || progress.SceneId != gachaScene.SceneId)
             return;
 
         // Atomically grant the 1,600 Starter Gems at most once per profile and arm NeedGacha
@@ -88,7 +97,7 @@ public class StoryProgressService : IStoryProgressService
                 }
             }
 
-            await EnsureGachaReadyForC0S4Async(playerId, current);
+            await EnsureGachaReadyAsync(playerId, current);
             return current;
         }
 
@@ -210,7 +219,7 @@ public class StoryProgressService : IStoryProgressService
         current.IsCompleted = false;
         current.IsChapterCompleted = false;
         await _repository.UpdateAsync(current.Id, current);
-        await EnsureGachaReadyForC0S4Async(playerId, current);
+        await EnsureGachaReadyAsync(playerId, current);
         return new AdvanceResult(current, nextScene, true);
     }
 
@@ -271,7 +280,7 @@ public class StoryProgressService : IStoryProgressService
                 });
             }
 
-            await EnsureGachaReadyForC0S4Async(playerId, current);
+            await EnsureGachaReadyAsync(playerId, current);
             return current;
         }
 
@@ -281,7 +290,7 @@ public class StoryProgressService : IStoryProgressService
         current.IsChapterCompleted = false;
         current.UpdatedAt = DateTime.UtcNow;
         await _repository.UpdateAsync(current.Id, current);
-        await EnsureGachaReadyForC0S4Async(playerId, current);
+        await EnsureGachaReadyAsync(playerId, current);
         return current;
     }
 
@@ -351,7 +360,7 @@ public class StoryProgressService : IStoryProgressService
             await _repository.UpdateAsync(current.Id, current);
         }
 
-        await EnsureGachaReadyForC0S4Async(playerId, current);
+        await EnsureGachaReadyAsync(playerId, current);
         return (current, null);
     }
 }

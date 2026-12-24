@@ -93,8 +93,13 @@ public static class SeedData
     private static async Task SeedChapterConfigsAsync(IMongoDatabase database)
     {
         var chapters = database.GetCollection<ChapterConfig>("ChapterConfigs");
-        // Always refresh chapter configs (replace by ChapterId) so schema changes
-        // such as AutoNext -> AutoResume/AutoAdvance reach already-seeded databases.
+        // Seed once: after that MongoDB is the source of truth, a restart must never overwrite story config.
+        if (await chapters.CountDocumentsAsync(_ => true) > 0)
+        {
+            Console.WriteLine("[Seed] ChapterConfigs already seeded, skipping.");
+            return;
+        }
+
         var configs = new[]
         {
             new ChapterConfig
@@ -275,13 +280,9 @@ public static class SeedData
             }
         };
 
-        foreach (var config in configs)
-        {
-            await chapters.DeleteManyAsync(c => c.ChapterId == config.ChapterId);
-            await chapters.InsertOneAsync(config);
-        }
+        await chapters.InsertManyAsync(configs);
 
-        Console.WriteLine("[Seed] ChapterConfigs (Chapters 0..4) upserted with AutoResume=false for Ch1..4.");
+        Console.WriteLine("[Seed] ChapterConfigs (Chapters 0..4) seeded with AutoResume=false for Ch1..4.");
     }
 
     private static async Task SeedLibraryAsync(IMongoDatabase database)

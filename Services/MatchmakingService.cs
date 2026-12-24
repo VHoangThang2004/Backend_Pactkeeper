@@ -616,9 +616,7 @@ public class MatchmakingService : BackgroundService
     // Fallback map selection per scene when ChapterConfig.Scene.MapId is omitted.
     private static string GetMapIdForScene(int chapterId, int sceneId) => (chapterId, sceneId) switch
     {
-        (0, 1) => "MD_PVE_C0S1",
-        (0, 2) => "MD_PVE_C0S2",
-        (0, 3) => "MD_PVE_C0S3",
+        (0, >= 1 and <= 12) => $"MD_PVE_C0S{sceneId}",
         (1, 1) => "MD_PVE_C1S1",
         (1, 2) => "MD_PVE_C1S2",
         (1, 3) => "MD_PVE_C1S3",

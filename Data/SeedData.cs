@@ -121,7 +121,7 @@ public static class SeedData
                     {
                         SceneId = 1,
                         Type = SceneType.Battle,
-                        Description = "0.1 - The Patience Lesson",
+                        Description = "0.1 - One Jump",
                         MapId = "MD_PVE_C0S1",
                         AutoResume = true,
                         AutoAdvance = true
@@ -130,7 +130,7 @@ public static class SeedData
                     {
                         SceneId = 2,
                         Type = SceneType.Battle,
-                        Description = "0.2 - The Vanguard's Delayed Cleave",
+                        Description = "0.2 - Once per Instant",
                         MapId = "MD_PVE_C0S2",
                         AutoResume = true,
                         AutoAdvance = true
@@ -139,7 +139,7 @@ public static class SeedData
                     {
                         SceneId = 3,
                         Type = SceneType.Battle,
-                        Description = "0.3 - Breaking the Limit",
+                        Description = "0.3 - The Price of Acting",
                         MapId = "MD_PVE_C0S3",
                         AutoResume = true,
                         AutoAdvance = true
@@ -147,24 +147,105 @@ public static class SeedData
                     new SceneConfig
                     {
                         SceneId = 4,
-                        Type = SceneType.Dialogue,
-                        Description = "0.4 - Sanctum Command Overview",
+                        Type = SceneType.Battle,
+                        Description = "0.4 - Find the Way",
+                        MapId = "MD_PVE_C0S4",
                         AutoResume = true,
                         AutoAdvance = true
                     },
                     new SceneConfig
                     {
                         SceneId = 5,
-                        Type = SceneType.Dialogue,
-                        Description = "0.5 - Roster of the Bound",
+                        Type = SceneType.Battle,
+                        Description = "0.5 - First Strike",
+                        MapId = "MD_PVE_C0S5",
                         AutoResume = true,
                         AutoAdvance = true
                     },
                     new SceneConfig
                     {
                         SceneId = 6,
+                        Type = SceneType.Battle,
+                        Description = "0.6 - From Above",
+                        MapId = "MD_PVE_C0S6",
+                        AutoResume = true,
+                        AutoAdvance = true
+                    },
+                    new SceneConfig
+                    {
+                        SceneId = 7,
+                        Type = SceneType.Battle,
+                        Description = "0.7 - Break the Limit",
+                        MapId = "MD_PVE_C0S7",
+                        AutoResume = true,
+                        AutoAdvance = true
+                    },
+                    new SceneConfig
+                    {
+                        SceneId = 8,
+                        Type = SceneType.Battle,
+                        Description = "0.8 - Exam: The Dummy",
+                        MapId = "MD_PVE_C0S8",
+                        AutoResume = true,
+                        AutoAdvance = true
+                    },
+                    new SceneConfig
+                    {
+                        SceneId = 9,
+                        Type = SceneType.Battle,
+                        Description = "0.9 - Together",
+                        MapId = "MD_PVE_C0S9",
+                        AutoResume = true,
+                        AutoAdvance = true
+                    },
+                    new SceneConfig
+                    {
+                        SceneId = 10,
+                        Type = SceneType.Battle,
+                        Description = "0.10 - Push",
+                        MapId = "MD_PVE_C0S10",
+                        AutoResume = true,
+                        AutoAdvance = true
+                    },
+                    new SceneConfig
+                    {
+                        SceneId = 11,
+                        Type = SceneType.Battle,
+                        Description = "0.11 - The Art of Resting",
+                        MapId = "MD_PVE_C0S11",
+                        AutoResume = true,
+                        AutoAdvance = true
+                    },
+                    new SceneConfig
+                    {
+                        SceneId = 12,
+                        Type = SceneType.Battle,
+                        Description = "0.12 - Final Exam: One Moment",
+                        MapId = "MD_PVE_C0S12",
+                        AutoResume = true,
+                        AutoAdvance = true
+                    },
+                    new SceneConfig
+                    {
+                        SceneId = 13,
                         Type = SceneType.Dialogue,
-                        Description = "0.6 - Arming the Vanguard",
+                        Description = "0.13 - Sanctum Command Overview",
+                        AutoResume = true,
+                        AutoAdvance = true
+                    },
+                    new SceneConfig
+                    {
+                        SceneId = 14,
+                        Type = SceneType.Dialogue,
+                        Description = "0.14 - Roster of the Bound",
+                        AutoResume = true,
+                        AutoAdvance = true
+                    },
+                    new SceneConfig
+                    {
+                        SceneId = 15,
+                        Type = SceneType.Dialogue,
+                        Description = "0.15 - Arming the Vanguard",
                         AutoResume = true,
                         AutoAdvance = true
                     },

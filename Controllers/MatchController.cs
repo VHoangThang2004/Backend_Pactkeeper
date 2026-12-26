@@ -167,12 +167,21 @@ public class MatchController : ControllerBase
                     history.Result.HasRatingDelta,
                     history.Result.Player1ExpGained,
                     history.Result.Player2ExpGained,
-                    history.Result.HasExpReward)
+                    history.Result.HasExpReward,
+                    history.Result.Player1GemsGained,
+                    history.Result.Player2GemsGained)
                 : null,
             history.CompletedAt,
-            history.Mode
+            history.Mode,
+            await NameOf(history.Player1Id),
+            await NameOf(history.Player2Id)
         ));
     }
+
+    /// <summary>Empty when there is no such player (story enemies, deleted accounts).</summary>
+    private async Task<string> NameOf(string playerId) =>
+        string.IsNullOrEmpty(playerId) ? string.Empty
+            : (await _profileService.GetByFilterAsync(p => p.PlayerId == playerId))?.Username ?? string.Empty;
 
     [HttpGet("history")]
     [Authorize(Roles = "Player,Admin,Moderator,Technical Support,Support")]
@@ -708,6 +717,8 @@ public class MatchController : ControllerBase
                         int p2Gems = (p2UnitsDefeated + p2Data.UnitsAlive) * 10;
                         await _profileService.AddGemsAsync(match.Player1Id, p1Gems);
                         await _profileService.AddGemsAsync(match.Player2Id, p2Gems);
+                        dto.Result.Player1GemsGained = p1Gems;
+                        dto.Result.Player2GemsGained = p2Gems;
                     }
 
                     // Award EXP and process level-ups for random matches (mode == "pvp")

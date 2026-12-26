@@ -76,6 +76,7 @@ public sealed class BackendTestServerFactory : IDisposable
     public InMemoryMongoRepository<AdminLoginHistory> LoginHistory { get; } = new();
     public InMemoryMongoRepository<MatchUnitTelemetry> Telemetry { get; } = new();
     public InMemoryMongoRepository<MatchHistory> MatchHistories { get; } = new();
+    public Mock<IMatchSessionService> MatchSessionsMock { get; } = new();
     public InMemoryMongoRepository<BalanceVersionSnapshot> BalanceSnapshots { get; } = new();
     public InMemoryMongoRepository<BalancePatchDraft> BalanceDrafts { get; } = new();
     public InMemoryMongoRepository<MaintenanceCycle> MaintenanceCycles { get; } = new();
@@ -232,7 +233,7 @@ public sealed class BackendTestServerFactory : IDisposable
                 services.AddScoped<ISupportTicketService, SupportTicketService>();
                 services.AddScoped<IFriendshipService, FriendshipService>();
                 services.AddScoped<IFriendlyInviteService, FriendlyInviteService>();
-                var matchSessionMock = new Mock<IMatchSessionService>();
+                var matchSessionMock = MatchSessionsMock;
                 matchSessionMock.Setup(m => m.GetAllAsync()).ReturnsAsync(new List<MatchSession>());
                 matchSessionMock.Setup(m => m.GetAllByPlayerIdAsync(It.IsAny<string>())).ReturnsAsync(new List<MatchSession>());
                 matchSessionMock.Setup(m => m.EndAllMatchesAsync()).Returns(Task.CompletedTask);

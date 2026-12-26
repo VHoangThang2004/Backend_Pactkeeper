@@ -58,5 +58,7 @@ public class MatchResultData
     public int Player1ExpGained { get; set; } = 0;
     public int Player2ExpGained { get; set; } = 0;
     public bool HasExpReward { get; set; } = false;
+    public int Player1GemsGained { get; set; } = 0;
+    public int Player2GemsGained { get; set; } = 0;
     public List<AfterMatchPlayerData> AfterMatchTeamData { get; set; } = [];
 }

@@ -58,7 +58,9 @@ public record MatchResultDataDto(
     bool HasRatingDelta = false,
     int Player1ExpGained = 0,
     int Player2ExpGained = 0,
-    bool HasExpReward = false
+    bool HasExpReward = false,
+    int Player1GemsGained = 0,
+    int Player2GemsGained = 0
 );
 
 public record MatchHistoryDto(
@@ -68,7 +70,9 @@ public record MatchHistoryDto(
     string Status,
     MatchResultDataDto? Result,
     DateTime CompletedAt,
-    string Mode = "pvp"
+    string Mode = "pvp",
+    string Player1Name = "",
+    string Player2Name = ""
 );
 
 public record PlayerMatchHistoryItemDto(

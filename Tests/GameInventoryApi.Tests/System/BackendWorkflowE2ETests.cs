@@ -553,6 +553,144 @@ public class BackendWorkflowE2ETests
         Assert.Equal(HttpStatusCode.OK, delRes.StatusCode);
     }
 
+    [Fact] // TC-223 [System | F-18 | main path: Full Maintenance Rollout with Draft, Google Player Kick, Mandatory Patch & Mailbox Claim]
+    public async Task TC223_MaintenanceFullRollout_StageDraftDrainPublishMandatoryVersionAndHistory()
+    {
+        using var host = new BackendTestServerFactory();
+        var admin = host.SeedStaff("admin_rollout", "Admin");
+        using var adminClient = host.CreateAuthenticatedClient(admin.Id, admin.Username, "Admin");
+
+        // 0. Real Player logs in via Google Auth
+        var pAuth = await (await host.Client.PostAsJsonAsync("/api/Auth/google", new GoogleLoginDto("mock_rollout_player")))
+            .Content.ReadFromJsonAsync<AuthResponseDto>(BackendTestServerFactory.JsonOptions);
+        using var oldPlayerClient = host.Server.CreateClient();
+        oldPlayerClient.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", pAuth!.Token);
+        Assert.Equal(HttpStatusCode.OK, (await oldPlayerClient.GetAsync("/api/Auth/session")).StatusCode);
+
+        // 1. Admin stages a TEMPO balance draft for Assassin (UId 1: Speed 135 -> 125)
+        var draftRes = await adminClient.PostAsJsonAsync("/api/Analytics/balance/drafts/items", new UpsertBalanceDraftItemDto
+        {
+            EntityType = "UNIT",
+            EntityId = 1,
+            Grade = 1,
+            ProposedStats = new BalanceStatSnapshot { MaxHP = 6, Speed = 125, MaxSkillPoint = 3 },
+            TargetVersion = "0.913",
+            Rationale = "Balance Assassin tempo"
+        });
+        Assert.Equal(HttpStatusCode.OK, draftRes.StatusCode);
+        Assert.Equal(135, (await host.UnitDefs.GetByFilterAsync(u => u.UId == 1))!.StatsByGrade[0].Speed);
+
+        // 2. Schedule -> StartDrain (enters MAINTENANCE_ACTIVE, kicks Google player & blocks Google re-login)
+        var schedRes = await adminClient.PostAsJsonAsync("/api/admin/maintenance/schedule", new ScheduleMaintenanceDto
+        {
+            Title = "Patch v0.913 Rollout",
+            NoticeMessage = "Applying v0.913 balance patch.",
+            ScheduledStartUtc = DateTime.UtcNow.AddMinutes(5),
+            TargetVersion = "0.913",
+            BroadcastAdvanceNotice = false
+        });
+        Assert.Equal(HttpStatusCode.OK, schedRes.StatusCode);
+        var cycleId = JsonDocument.Parse(await schedRes.Content.ReadAsStringAsync()).RootElement.GetProperty("id").GetString()!;
+
+        Assert.Equal(HttpStatusCode.OK, (await adminClient.PostAsync($"/api/admin/maintenance/{cycleId}/start-drain", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await oldPlayerClient.GetAsync("/api/Auth/session")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.Client.PostAsJsonAsync("/api/Auth/google", new GoogleLoginDto("mock_rollout_player"))).StatusCode);
+
+        // 3. Publish Patch atomically (mandatory v0.913 + applies draft + sends 200 Gems mail)
+        var pubRes = await adminClient.PostAsJsonAsync($"/api/admin/maintenance/{cycleId}/publish-patch", new PublishMaintenancePatchDto
+        {
+            TargetVersion = "0.913",
+            PatchNotes = "Assassin Speed 135 -> 125",
+            ApplyActiveDraft = true,
+            UpdateGameVersion = true,
+            CompensationGems = 200
+        });
+        Assert.Equal(HttpStatusCode.OK, pubRes.StatusCode);
+        Assert.Equal(125, (await host.UnitDefs.GetByFilterAsync(u => u.UId == 1))!.StatsByGrade[0].Speed);
+
+        // 4. Launch server -> verify history & Google player can log back in and claim 200 Gems mail
+        Assert.Equal(HttpStatusCode.OK, (await adminClient.PostAsync($"/api/admin/maintenance/{cycleId}/launch", null)).StatusCode);
+        var histRes = await adminClient.GetAsync("/api/admin/maintenance/history?limit=10");
+        Assert.Equal(HttpStatusCode.OK, histRes.StatusCode);
+        Assert.Contains(cycleId, await histRes.Content.ReadAsStringAsync());
+
+        var reloginAuth = await (await host.Client.PostAsJsonAsync("/api/Auth/google", new GoogleLoginDto("mock_rollout_player")))
+            .Content.ReadFromJsonAsync<AuthResponseDto>(BackendTestServerFactory.JsonOptions);
+        Assert.NotNull(reloginAuth);
+    }
+
+    [Fact] // TC-224 [System | F-18 | alternative flow: Mode B Maintenance (No Version Bump) Preserves Version & Balance Stats]
+    public async Task TC224_MaintenanceModeB_NoVersionBumpPreservesStatsAndSendsClaimableMail()
+    {
+        using var host = new BackendTestServerFactory();
+        var admin = host.SeedStaff("admin_modeb", "Admin");
+        using var adminClient = host.CreateAuthenticatedClient(admin.Id, admin.Username, "Admin");
+        var pAuth = await (await host.Client.PostAsJsonAsync("/api/Auth/google", new GoogleLoginDto("mock_modeb_player")))
+            .Content.ReadFromJsonAsync<AuthResponseDto>(BackendTestServerFactory.JsonOptions);
+
+        var versionBefore = (await host.GameVersions.GetAllAsync()).First();
+        string verBefore = versionBefore.LatestVersion;
+
+        var schedRes = await adminClient.PostAsJsonAsync("/api/admin/maintenance/schedule", new ScheduleMaintenanceDto
+        {
+            Title = "Routine Cleanup",
+            NoticeMessage = "No version update required.",
+            ScheduledStartUtc = DateTime.UtcNow.AddMinutes(5),
+            BroadcastAdvanceNotice = false
+        });
+        var cycleId = JsonDocument.Parse(await schedRes.Content.ReadAsStringAsync()).RootElement.GetProperty("id").GetString()!;
+
+        Assert.Equal(HttpStatusCode.OK, (await adminClient.PostAsync($"/api/admin/maintenance/{cycleId}/start-drain", null)).StatusCode);
+        var pubRes = await adminClient.PostAsJsonAsync($"/api/admin/maintenance/{cycleId}/publish-patch", new PublishMaintenancePatchDto
+        {
+            UpdateGameVersion = false,
+            ResetBalanceBaseline = true,
+            PatchNotes = "DB index refresh",
+            CompensationGems = 100
+        });
+        Assert.Equal(HttpStatusCode.OK, pubRes.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await adminClient.PostAsync($"/api/admin/maintenance/{cycleId}/launch", null)).StatusCode);
+
+        var versionAfter = (await host.GameVersions.GetAllAsync()).First();
+        Assert.Equal(verBefore, versionAfter.LatestVersion);
+        Assert.Equal(versionBefore.BalanceWindowStartUtc, versionAfter.BalanceWindowStartUtc);
+
+        var mails = await host.GameNotifications.GetAllByFilterAsync(n => n.PlayerId == pAuth!.PlayerId);
+        Assert.Contains(mails, m => m.RewardGems == 100 && !m.IsClaimed);
+    }
+
+    [Fact] // TC-231 [System | F-10 | alternative flow: Google Auth Single Active Session Replaces Previous Device with 401 session_replaced]
+    public async Task TC231_GoogleAuthSingleSession_SecondDeviceLoginReplacesFirstDeviceWith401SessionReplaced()
+    {
+        using var host = new BackendTestServerFactory();
+
+        // 1. Device A logs in via Google Auth
+        var devARes = await host.Client.PostAsJsonAsync("/api/Auth/google", new GoogleLoginDto("mock_dual_device_player"));
+        Assert.Equal(HttpStatusCode.OK, devARes.StatusCode);
+        var authA = await devARes.Content.ReadFromJsonAsync<AuthResponseDto>(BackendTestServerFactory.JsonOptions);
+
+        using var clientA = host.Server.CreateClient();
+        clientA.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", authA!.Token);
+        Assert.Equal(HttpStatusCode.OK, (await clientA.GetAsync("/api/Auth/session")).StatusCode);
+
+        // 2. Device B logs in with the SAME Google account -> increments TokenVersion
+        var devBRes = await host.Client.PostAsJsonAsync("/api/Auth/google", new GoogleLoginDto("mock_dual_device_player"));
+        Assert.Equal(HttpStatusCode.OK, devBRes.StatusCode);
+        var authB = await devBRes.Content.ReadFromJsonAsync<AuthResponseDto>(BackendTestServerFactory.JsonOptions);
+
+        using var clientB = host.Server.CreateClient();
+        clientB.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", authB!.Token);
+
+        // 3. Device A is immediately kicked with 401 session_replaced; Device B stays active (200)
+        var kickedSession = await clientA.GetAsync("/api/Auth/session");
+        Assert.Equal(HttpStatusCode.Unauthorized, kickedSession.StatusCode);
+        Assert.Contains("session_replaced", await kickedSession.Content.ReadAsStringAsync());
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await clientA.GetAsync("/api/PlayerProfile")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await clientB.GetAsync("/api/Auth/session")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await clientB.GetAsync("/api/PlayerProfile")).StatusCode);
+    }
+
     private static GachaBanner SeedBanner(BackendTestServerFactory host)
     {
         var banner = new GachaBanner

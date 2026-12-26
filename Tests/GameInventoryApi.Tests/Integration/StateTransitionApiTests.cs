@@ -222,4 +222,46 @@ public class StateTransitionApiTests
         Assert.Equal(HttpStatusCode.OK, acceptRes.StatusCode);
         Assert.Equal("accepted", (await host.Friendships.GetByIdAsync(pending.Id))!.Status);
     }
+
+    [Fact] // TC-230 [Integration | TR-11 | State transition: MaintenanceCycle Lifecycle & Forbidden Transitions]
+    public async Task TC230_TR11_MaintenanceCycle_ValidLifecycleSucceedsAndForbiddenTransitionsReturn409()
+    {
+        using var host = new BackendTestServerFactory();
+        var admin = host.SeedStaff("admin_tr11", "Admin");
+        using var adminClient = host.CreateAuthenticatedClient(admin.Id, admin.Username, "Admin");
+
+        // 1. Schedule -> SCHEDULED
+        var schedRes = await adminClient.PostAsJsonAsync("/api/admin/maintenance/schedule", new ScheduleMaintenanceDto
+        {
+            Title = "TR-11 Lifecycle",
+            NoticeMessage = "State transition test",
+            ScheduledStartUtc = DateTime.UtcNow.AddMinutes(10),
+            MaxDrainMinutes = 15,
+            BroadcastAdvanceNotice = false
+        });
+        Assert.Equal(HttpStatusCode.OK, schedRes.StatusCode);
+        var cycleId = JsonDocument.Parse(await schedRes.Content.ReadAsStringAsync()).RootElement.GetProperty("id").GetString()!;
+
+        // 2. Forbidden: PublishPatch while still SCHEDULED -> 409 Conflict
+        var earlyPublish = await adminClient.PostAsJsonAsync($"/api/admin/maintenance/{cycleId}/publish-patch", new PublishMaintenancePatchDto
+        {
+            UpdateGameVersion = false,
+            PatchNotes = "Too early"
+        });
+        Assert.Equal(HttpStatusCode.Conflict, earlyPublish.StatusCode);
+
+        // 3. Valid: SCHEDULED -> MAINTENANCE_ACTIVE (0 active matches drains immediately)
+        var drainRes = await adminClient.PostAsync($"/api/admin/maintenance/{cycleId}/start-drain", null);
+        Assert.Equal(HttpStatusCode.OK, drainRes.StatusCode);
+        Assert.Equal("MAINTENANCE_ACTIVE", JsonDocument.Parse(await drainRes.Content.ReadAsStringAsync()).RootElement.GetProperty("status").GetString());
+
+        // 4. Forbidden: Cancel after entering MAINTENANCE_ACTIVE -> 409 Conflict
+        var cancelDuringMaint = await adminClient.PostAsync($"/api/admin/maintenance/{cycleId}/cancel", null);
+        Assert.Equal(HttpStatusCode.Conflict, cancelDuringMaint.StatusCode);
+
+        // 5. Valid: MAINTENANCE_ACTIVE -> COMPLETED via LaunchServer
+        var launchRes = await adminClient.PostAsync($"/api/admin/maintenance/{cycleId}/launch", null);
+        Assert.Equal(HttpStatusCode.OK, launchRes.StatusCode);
+        Assert.Equal("COMPLETED", JsonDocument.Parse(await launchRes.Content.ReadAsStringAsync()).RootElement.GetProperty("status").GetString());
+    }
 }

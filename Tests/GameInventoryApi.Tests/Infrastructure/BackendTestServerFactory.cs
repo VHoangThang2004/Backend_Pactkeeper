@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
@@ -81,6 +82,7 @@ public sealed class BackendTestServerFactory : IDisposable
     public InMemoryMongoRepository<GameVersionConfig> GameVersions { get; } = new();
 
     public ServerState ServerState { get; } = new();
+    public SystemConfig CurrentSystemConfig { get; } = new();
     public ApiTelemetryTracker TelemetryTracker { get; } = new();
 
     public BackendTestServerFactory()
@@ -148,10 +150,27 @@ public sealed class BackendTestServerFactory : IDisposable
                 services.AddSingleton(diagMock.Object);
 
                 var sysConfigMock = new Mock<ISystemConfigService>();
-                sysConfigMock.Setup(s => s.GetConfigAsync()).ReturnsAsync(new SystemConfig());
+                sysConfigMock.Setup(s => s.GetConfigAsync()).ReturnsAsync(() => CurrentSystemConfig);
+                sysConfigMock.Setup(s => s.UpdateConfigAsync(It.IsAny<UpdateSystemConfigRequestDto>(), It.IsAny<string>(), It.IsAny<string>()))
+                    .ReturnsAsync((UpdateSystemConfigRequestDto dto, string _, string _) =>
+                    {
+                        CurrentSystemConfig.MaintenanceMode = dto.MaintenanceMode;
+                        CurrentSystemConfig.MaintenanceTitle = dto.MaintenanceTitle ?? string.Empty;
+                        CurrentSystemConfig.MaintenanceMessage = dto.MaintenanceMessage ?? string.Empty;
+                        CurrentSystemConfig.MaintenanceEstimatedEndUtc = dto.MaintenanceEstimatedEndUtc;
+                        CurrentSystemConfig.EnableRankedQueue = dto.EnableRankedQueue;
+                        CurrentSystemConfig.EnableFriendlyMatches = dto.EnableFriendlyMatches;
+                        CurrentSystemConfig.EnableGachaSummons = dto.EnableGachaSummons;
+                        CurrentSystemConfig.EnableTopUpStore = dto.EnableTopUpStore;
+                        return CurrentSystemConfig;
+                    });
                 sysConfigMock.Setup(s => s.GetUnlockedGamePorts(It.IsAny<SystemConfig>())).Returns(new List<int> { 7777, 7778 });
                 services.AddSingleton(sysConfigMock.Object);
-                services.AddSingleton(new Mock<IMatchQueueService>().Object);
+
+                var matchQueueMock = new Mock<IMatchQueueService>();
+                matchQueueMock.Setup(q => q.GetWaitingPlayersAsync()).ReturnsAsync(new List<MatchQueueEntry>());
+                matchQueueMock.Setup(q => q.ClearAllQueueAsync()).Returns(Task.CompletedTask);
+                services.AddSingleton(matchQueueMock.Object);
 
                 // In-memory repositories
                 services.AddSingleton<IMongoRepository<User>>(Users);
@@ -202,6 +221,7 @@ public sealed class BackendTestServerFactory : IDisposable
                 services.AddScoped<IWeaponDefinitionService, WeaponDefinitionService>();
                 services.AddScoped<ITrinketDefinitionService, TrinketDefinitionService>();
                 services.AddScoped<IChapterConfigService, ChapterConfigService>();
+                services.AddScoped<IStoryProgressService, StoryProgressService>();
                 services.AddScoped<IPlayerProfileService, PlayerProfileService>();
                 services.AddScoped<ITeamLoadoutService, TeamLoadoutService>();
                 services.AddScoped<IRankingService, RankingService>();
@@ -212,7 +232,11 @@ public sealed class BackendTestServerFactory : IDisposable
                 services.AddScoped<ISupportTicketService, SupportTicketService>();
                 services.AddScoped<IFriendshipService, FriendshipService>();
                 services.AddScoped<IFriendlyInviteService, FriendlyInviteService>();
-                services.AddSingleton(new Mock<IMatchSessionService>().Object);
+                var matchSessionMock = new Mock<IMatchSessionService>();
+                matchSessionMock.Setup(m => m.GetAllAsync()).ReturnsAsync(new List<MatchSession>());
+                matchSessionMock.Setup(m => m.GetAllByPlayerIdAsync(It.IsAny<string>())).ReturnsAsync(new List<MatchSession>());
+                matchSessionMock.Setup(m => m.EndAllMatchesAsync()).Returns(Task.CompletedTask);
+                services.AddSingleton(matchSessionMock.Object);
                 services.AddSingleton<MatchmakingService>();
                 services.AddScoped<IGachaBannerService, GachaBannerService>();
                 services.AddScoped<IGachaService, GachaService>();
@@ -262,6 +286,19 @@ public sealed class BackendTestServerFactory : IDisposable
                                 var sessions = context.HttpContext.RequestServices.GetRequiredService<IUserSessionService>();
                                 if (!await sessions.IsCurrentSessionAsync(playerId, tokenVersion))
                                     context.Fail("session_replaced");
+                            },
+                            OnChallenge = async context =>
+                            {
+                                if (context.AuthenticateFailure?.Message != "session_replaced") return;
+
+                                context.HandleResponse();
+                                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                                context.Response.ContentType = "application/json";
+                                await context.Response.WriteAsJsonAsync(new
+                                {
+                                    code = "session_replaced",
+                                    message = "Your account is logged in somewhere else"
+                                });
                             }
                         };
                     });
@@ -276,6 +313,49 @@ public sealed class BackendTestServerFactory : IDisposable
                 app.UseRouting();
                 app.UseAuthentication();
                 app.UseAuthorization();
+                // Mirror Program.cs backward-compatible 426 client version gate
+                app.Use(async (context, next) =>
+                {
+                    var clientVersionRaw = context.Request.Headers["X-Client-Version"].FirstOrDefault()?.Trim();
+                    if (!string.IsNullOrEmpty(clientVersionRaw))
+                    {
+                        var path = context.Request.Path.Value ?? string.Empty;
+                        bool isBypassPath =
+                            path.StartsWith("/api/system", StringComparison.OrdinalIgnoreCase) ||
+                            path.StartsWith("/api/admin", StringComparison.OrdinalIgnoreCase) ||
+                            path.StartsWith("/api/auth", StringComparison.OrdinalIgnoreCase) ||
+                            path.StartsWith("/swagger", StringComparison.OrdinalIgnoreCase) ||
+                            path.StartsWith("/hubs", StringComparison.OrdinalIgnoreCase);
+
+                        bool isStaffOrServer = context.User?.Identity?.IsAuthenticated == true &&
+                            !string.Equals(
+                                AdminSecurityHelper.NormalizeRoleName(context.User.FindFirst(ClaimTypes.Role)?.Value ?? "Player"),
+                                "Player",
+                                StringComparison.OrdinalIgnoreCase);
+
+                        if (!isBypassPath && !isStaffOrServer)
+                        {
+                            var versionSvc = context.RequestServices.GetRequiredService<IGameVersionService>();
+                            var cfg = await versionSvc.GetVersionConfigAsync();
+                            if (!string.IsNullOrWhiteSpace(cfg.MinSupportedVersion) &&
+                                CompareVersionStrings(clientVersionRaw, cfg.MinSupportedVersion) < 0)
+                            {
+                                context.Response.StatusCode = StatusCodes.Status426UpgradeRequired;
+                                context.Response.ContentType = "application/json";
+                                await context.Response.WriteAsJsonAsync(new
+                                {
+                                    code = "client_update_required",
+                                    message = "A newer version of PactKeeper is required to play.",
+                                    minSupportedVersion = cfg.MinSupportedVersion,
+                                    latestVersion = cfg.LatestVersion,
+                                    downloadUrl = cfg.DownloadUrl
+                                });
+                                return;
+                            }
+                        }
+                    }
+                    await next();
+                });
                 app.UseEndpoints(endpoints => endpoints.MapControllers());
             });
 
@@ -313,6 +393,33 @@ public sealed class BackendTestServerFactory : IDisposable
                 new GameVersionReleaseEntry { Version = "0.911", ReleasedAtUtc = DateTime.UtcNow.AddDays(-2), EndedAtUtc = null }
             ]
         }).Wait();
+
+        // Seed Chapter 0 (12 puzzles + 3 menu/dialogue scenes) & Chapter 1 (5 story battles) matching SeedData
+        var ch0Scenes = new List<SceneConfig> { new() { SceneId = 0, Type = SceneType.Cutscene, AutoResume = true, AutoAdvance = true } };
+        for (int i = 1; i <= 12; i++)
+            ch0Scenes.Add(new SceneConfig { SceneId = i, Type = SceneType.Battle, MapId = $"MD_PVE_C0S{i}", AutoResume = true, AutoAdvance = true });
+        for (int i = 13; i <= 15; i++)
+            ch0Scenes.Add(new SceneConfig { SceneId = i, Type = SceneType.Dialogue, AutoResume = true, AutoAdvance = true });
+        ChapterConfigs.CreateAsync(new ChapterConfig { ChapterId = 0, Title = "Chapter 0 - Prologue", Scenes = ch0Scenes }).Wait();
+
+        var ch1Scenes = new List<SceneConfig>();
+        for (int i = 1; i <= 5; i++)
+            ch1Scenes.Add(new SceneConfig { SceneId = i, Type = SceneType.Battle, MapId = $"MD_PVE_C1S{i}", AutoResume = false, AutoAdvance = true });
+        ChapterConfigs.CreateAsync(new ChapterConfig { ChapterId = 1, Title = "Chapter 1 - The First March", Scenes = ch1Scenes }).Wait();
+    }
+
+    private static int CompareVersionStrings(string left, string right)
+    {
+        var lParts = left.Trim().TrimStart('v', 'V').Split('.');
+        var rParts = right.Trim().TrimStart('v', 'V').Split('.');
+        int len = Math.Max(lParts.Length, rParts.Length);
+        for (int i = 0; i < len; i++)
+        {
+            int lv = i < lParts.Length && int.TryParse(lParts[i], out var lp) ? lp : 0;
+            int rv = i < rParts.Length && int.TryParse(rParts[i], out var rp) ? rp : 0;
+            if (lv != rv) return lv.CompareTo(rv);
+        }
+        return 0;
     }
 
     public HttpClient CreateAuthenticatedClient(string userId, string username, string role, string? playerId = null)

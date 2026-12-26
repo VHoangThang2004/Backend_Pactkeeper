@@ -22,25 +22,25 @@ Mỗi dòng trong Report 5 đều có mã định danh khớp **1-1** với mã 
 
 ```text
 Backend_Pactkeeper/Tests/
-├── Unit/FN19..FN30_*.cs     ──►  GFA26SE91_Pactkeeper_Unit_Test_v2.xlsx
-│     (UTCID01..UTCID10)            • 12 sheet FN-19..FN-30 theo chuẩn ma trận tổ hợp tham số (Condition / Confirm)
-│                                   • Dòng "TC ID (if counted)" nối sang TC-134..TC-214
+├── Unit/FN19..FN33_*.cs     ──►  Report5_Unit Test.xlsx
+│     (UTCID01..UTCID11)            • 15 sheet FN-19..FN-33 theo chuẩn ma trận tổ hợp tham số (Condition / Confirm)
+│                                   • Dòng "TC ID (if counted)" nối sang TC-134..TC-240
 │
-├── Integration/*.cs         ──►  GFA26SE91_Pactkeeper_Test_Cases_v2.xlsx
-├── System/*.cs                     • Sheet Commitment: 20 mục Backend (F-10..F-17, WF-06..08, TR-05..10, NFR-02..04)
-├── run_backend_tests.ps1           • Sheet Test Cases: 81 test cases (TC-134..TC-214)
-└── run_live_swagger_tests.ps1      • Sheet Test Runs: RUN-03 (156 xUnit) & RUN-04 (78 Live Swagger probes)
-                                    • Sheet Test Statistics: tự động tính % đạt ngưỡng Hội đồng 1.1
+├── Integration/*.cs         ──►  Report5_Test Cases.xlsx
+├── System/*.cs                     • Sheet Commitment: 22 mục Backend (F-10..F-18, WF-06..08, TR-05..11, NFR-02..04)
+├── run_backend_tests.ps1           • Sheet Test Cases: 99 test cases Backend (TC-134..TC-214, TC-223..TC-240)
+└── run_live_swagger_tests.ps1      • Sheet Test Runs: RUN-03 (195 xUnit) & RUN-04 (94 Live Swagger probes)
+                                    • Sheet Test Statistics: tự động tính % đạt ngưỡng Hội đồng 1.1 (41/41 = 100%)
                                              │
                                              ▼
-                                  GFA26SE91_Pactkeeper_Report5_Software_Test_Documentation_v2.docx
+                                  Report5_Software Test Documentation.docx
                                     • Mục 1: Môi trường & lệnh chạy lại
                                     • Mục 2: Bảng test case đại diện (khớp mã TC-xxx)
                                     • Mục 3: Bảng kết quả tổng hợp Unity + Backend (RUN-01..RUN-04)
                                     • Mục 4–7: Defect Summary, NFR, Validation & Ma trận truy vết
 ```
 
-> **Lưu ý quan trọng:** Toàn bộ phần kiểm thử **Unity (`F-01..F-09`, `WF-01..WF-05`, `TR-01..TR-04`, `NFR-01`, `TC-001..TC-133`, `FN-01..FN-18`)** do thành viên **Le Nguyen Tuan Khoa** thực hiện được **giữ nguyên 100%**, không chỉnh sửa. Phần Backend được nối tiếp sạch sẽ ngay phía sau (`F-10..F-17`, `WF-06..WF-08`, `TR-05..TR-10`, `NFR-02..NFR-04`, `TC-134..TC-214`, `FN-19..FN-30`).
+> **Lưu ý quan trọng:** Toàn bộ phần kiểm thử **Unity (`F-01..F-09`, `WF-01..WF-05`, `TR-01..TR-04`, `NFR-01`, `TC-001..TC-133`, `TC-215..TC-222`, `FN-01..FN-18`)** do thành viên **Le Nguyen Tuan Khoa** thực hiện được **giữ nguyên 100%**, không chỉnh sửa. Phần Backend được nối tiếp sạch sẽ (`F-10..F-18`, `WF-06..WF-08`, `TR-05..TR-11`, `NFR-02..NFR-04`, `TC-134..TC-214` & `TC-223..TC-240`, `FN-19..FN-33`).
 
 ---
 
@@ -62,6 +62,9 @@ Backend_Pactkeeper/Tests/
   - `FN28_SupportTicketServiceTests.cs` — Tạo ticket mã `PKT-*`, chuyển trạng thái xử lý và đánh giá CSAT `1..5` sao (`UC-08`).
   - `FN29_BalanceAnalyticsServiceTests.cs` — Tính WinRate/PickRate, lọc cửa sổ sau bản cập nhật (`SinceLastUpdate`), tạo snapshot & so sánh phiên bản (`UC-07`).
   - `FN30_AdminSecurityServiceTests.cs` — Quản trị tài khoản nhân sự (`Admin`, `Moderator`, `Technical Support`): tạo tài khoản băm PBKDF2, gán vai trò, chặn tự hạ quyền/tự khóa/tự xóa/xóa Admin cuối cùng, ghi audit log & tách biệt phạm vi quyền (`UC-09, BR-01, BR-02, BR-27`).
+  - `FN31_StoryProgressServiceTests.cs` — Tiến trình cốt truyện Chapter 0 (12 màn puzzle + 3 scene Dialogue) & Chapter 1 (5 trận), cấp 1,600 Starter Gems động đúng scene Dialogue đầu tiên, hoàn tất onboarding & chặn chọn màn/chương khóa (`UC-04`).
+  - `FN32_GoogleAuthSessionAndMailboxTests.cs` — Đăng nhập Player bằng Google Auth (`POST /api/Auth/google`), Single Active Session (`TokenVersion` chống đá nhầm phiên khi logout trễ, chỉ kick Player giữ Staff), và hộp thư đền bù bảo trì (`MarkAsRead` không tự cộng Gem, `Claim` idempotent 1 lần).
+  - `FN29b_BalanceMaintenanceWorkflowTests.cs` (`FN-33`) — Bản nháp cân bằng theo giai đoạn (`TEMPO_SPEED_SP` vs `HIGH_RISK_HP`), vòng đời bảo trì (`SCHEDULED → DRAINING → MAINTENANCE_ACTIVE → COMPLETED`), Mode B giữ thống kê meta, chặn login/matchmaking, nhắc 24h/15m và tự mở theo `ScheduledEndUtc` (`UC-07`).
 - `Tests/GameInventoryApi.Tests/Integration/`
   - `AuthAndRbacApiTests.cs`, `EconomyAndPaymentApiTests.cs`, `LiveOpsAndSupportApiTests.cs` — Kiểm tra API từ chối input sai (`400`/`404`) và chặn thiếu quyền (`401`/`403`).
   - `StateTransitionApiTests.cs` — Kiểm tra 6 vòng đời chuyển trạng thái (`TR-05`..`TR-10`), bao gồm cả chuyển trạng thái bị cấm.
@@ -69,7 +72,7 @@ Backend_Pactkeeper/Tests/
   - `BackendWorkflowE2ETests.cs` — Các luồng Use Case chính/thay thế của `F-10..F-17` và 3 luồng E2E đầu-cuối (`WF-06`..`WF-08`).
   - `BackendNfrTests.cs` — Đo ma trận bảo mật (`NFR-02`), hiệu năng độ trễ p95 (`NFR-03`) và tính idempotency (`NFR-04`).
 - `Tests/run_backend_tests.ps1` — Chạy toàn bộ bộ test xUnit chỉ bằng 1 lệnh, xuất file kết quả `Tests/TestResults/backend_results.trx` và code coverage.
-- `Tests/run_live_swagger_tests.ps1` — Kiểm chứng **24 probe cơ bản** (công khai + chặn `401` ẩn danh) hoặc **78 probe đầy đủ** (19 Admin + 17 Moderator + 18 Technical Support kiểm tra ma trận `200`/`403` toàn bộ phân hệ staff khi truyền mật khẩu qua biến môi trường/tham số) + 20 lần đo độ trễ p95 trên server thật `https://srpg-backend.duckdns.org`, xuất `Tests/live_swagger_results.json`.
+- `Tests/run_live_swagger_tests.ps1` — Kiểm chứng **30 probe cơ bản** (công khai + OAuth + chặn `401` ẩn danh gồm Maintenance/Drafts/Story) hoặc **94 probe đầy đủ** (kiểm tra ma trận `200`/`403` toàn bộ phân hệ staff cho `admin`, `moderator`, `techsupport` khi truyền mật khẩu qua biến môi trường/tham số) + 20 lần đo độ trễ p95 trên server thật `https://srpg-backend.duckdns.org`, xuất `Tests/live_swagger_results.json`.
 
 ---
 
@@ -127,8 +130,8 @@ powershell -ExecutionPolicy Bypass -File ".\Tests\run_live_swagger_tests.ps1" `
 
 **Kết quả mong đợi:**
 - Chế độ 1: `24/24 Passed` trên `https://srpg-backend.duckdns.org` (Swagger JSON 200, System config/version 200, TopUpPack/Active Banner 200, toàn bộ endpoint bảo vệ trả `401` khi gọi ẩn danh, login sai mật khẩu/Google token rác trả `401`).
-- Chế độ 2 (`RUN-04` chính thức): `76/78 Passed` trên toàn bộ ma trận **Admin** (19/19 Passed), **Moderator** (16/17 Passed: `200` trên Balance/Events/Quests/Tickets/OnlinePlayers; **`403`** trên Accounts/Roles/AuditLogs/LoginHistory/ServerHealth/Diagnostics/SystemState/SystemConfig/Orders), và **Technical Support** (17/18 Passed: `200` trên ServerHealth/Diagnostics/SystemState/SystemConfig/GamePorts/Tickets/Orders/OnlinePlayers; **`403`** trên Accounts/Roles/AuditLogs/LoginHistory/Balance/Events/Quests). 2 probe lỗi (`LS-45`, `LS-62` trên `GET /api/admin/security/me/permissions`) phát hiện lỗi thật **Minor `DEF-BE-04`** (attribute `[Authorize(Roles="Admin")]` ở mức class trên `AdminSecurityController.cs`).
-- 20 probe liên tiếp đo `p50`, `p95`, `max` đối chiếu ngưỡng `NFR-03 (p95 ≤ 1000 ms)` (đo thực tế `p95 = 122.5 ms`).
+- Chế độ 2 (`RUN-04` chính thức, `2026-12-26`): `92/94 Passed` trên toàn bộ ma trận **Admin**, **Moderator** và **Technical Support** (bao gồm Maintenance status/history, Balance active draft, Story admin summary, OAuth exchange-code/callback). 2 probe lỗi (`LS-45`, `LS-62` trên `GET /api/admin/security/me/permissions`) xác nhận lỗi **Minor `DEF-BE-04`** vẫn đang Open trên VPS.
+- 20 probe liên tiếp đo `p50`, `p95`, `max` đối chiếu ngưỡng `NFR-03 (p95 ≤ 1000 ms)` (đo thực tế `p50 = 103.3 ms`, `p95 = 111.9 ms`, `max = 160.0 ms`).
 - File bằng chứng JSON lưu tại `Tests/live_swagger_results.json` (đã thêm vào `.gitignore`).
 
 ---

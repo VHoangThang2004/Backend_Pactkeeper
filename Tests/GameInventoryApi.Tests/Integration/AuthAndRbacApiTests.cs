@@ -140,4 +140,62 @@ public class AuthAndRbacApiTests
             Assert.Equal(HttpStatusCode.Forbidden, (await techClient.GetAsync(path)).StatusCode);
         }
     }
+
+    [Fact] // TC-232 [Integration | F-10 | Google Auth Negative, Maintenance Block & OAuth Code Guards]
+    public async Task TC232_GoogleAuth_NegativeMaintenanceOAuthAndExchangeCodeGuards()
+    {
+        using var host = new BackendTestServerFactory();
+
+        // 1. Malformed Google ID token rejected with 401
+        var badTokenRes = await host.Client.PostAsJsonAsync("/api/Auth/google", new GoogleLoginDto("invalid.google.token"));
+        Assert.Equal(HttpStatusCode.Unauthorized, badTokenRes.StatusCode);
+
+        // 2. Maintenance LoginBlocked rejects Google Player login with 401
+        host.ServerState.LoginBlocked = true;
+        var maintGoogleRes = await host.Client.PostAsJsonAsync("/api/Auth/google", new GoogleLoginDto("mock_maint_blocked"));
+        Assert.Equal(HttpStatusCode.Unauthorized, maintGoogleRes.StatusCode);
+        host.ServerState.LoginBlocked = false;
+
+        // 3. Exchange-code rejects empty and unknown one-time codes with 401
+        var emptyCodeRes = await host.Client.PostAsJsonAsync("/api/Auth/exchange-code", new { code = "" });
+        var badCodeRes = await host.Client.PostAsJsonAsync("/api/Auth/exchange-code", new { code = "nonexistent_code_123" });
+        Assert.Equal(HttpStatusCode.Unauthorized, emptyCodeRes.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, badCodeRes.StatusCode);
+
+        // 4. OAuth google-callback cancelled on PC redirects cleanly with error=access_denied
+        var cbRes = await host.Client.GetAsync("/api/Auth/google-callback?error=access_denied&state=pc");
+        Assert.Equal(HttpStatusCode.Redirect, cbRes.StatusCode);
+        Assert.Contains("error=access_denied", cbRes.Headers.Location?.ToString() ?? string.Empty);
+    }
+
+    [Fact] // TC-233 [Integration | F-10 | Client Version Gate 426 Upgrade Required]
+    public async Task TC233_ClientVersionGate_OutdatedGooglePlayerGets426WhileStaffAndSystemBypass()
+    {
+        using var host = new BackendTestServerFactory();
+        var admin = host.SeedStaff("admin_ver", "Admin");
+
+        // Player logs in via Google Auth
+        var loginRes = await host.Client.PostAsJsonAsync("/api/Auth/google", new GoogleLoginDto("mock_ver_player"));
+        Assert.Equal(HttpStatusCode.OK, loginRes.StatusCode);
+        var auth = await loginRes.Content.ReadFromJsonAsync<AuthResponseDto>(BackendTestServerFactory.JsonOptions);
+
+        // Player sends outdated X-Client-Version (0.850 < MinSupportedVersion 0.900) on gameplay endpoint -> 426 Upgrade Required
+        using var outdatedReq = new HttpRequestMessage(HttpMethod.Get, "/api/PlayerProfile");
+        outdatedReq.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", auth!.Token);
+        outdatedReq.Headers.Add("X-Client-Version", "0.850");
+        var res426 = await host.Client.SendAsync(outdatedReq);
+        Assert.Equal(HttpStatusCode.UpgradeRequired, res426.StatusCode);
+        Assert.Contains("client_update_required", await res426.Content.ReadAsStringAsync());
+
+        // Bypass 1: /api/System/version stays 200 even with outdated X-Client-Version
+        using var sysReq = new HttpRequestMessage(HttpMethod.Get, "/api/System/version");
+        sysReq.Headers.Add("X-Client-Version", "0.850");
+        Assert.Equal(HttpStatusCode.OK, (await host.Client.SendAsync(sysReq)).StatusCode);
+
+        // Bypass 2: Staff role (Admin) bypasses 426 version gate
+        using var adminClient = host.CreateAuthenticatedClient(admin.Id, admin.Username, "Admin");
+        using var staffReq = new HttpRequestMessage(HttpMethod.Get, "/api/Analytics/balance");
+        staffReq.Headers.Add("X-Client-Version", "0.850");
+        Assert.Equal(HttpStatusCode.OK, (await adminClient.SendAsync(staffReq)).StatusCode);
+    }
 }

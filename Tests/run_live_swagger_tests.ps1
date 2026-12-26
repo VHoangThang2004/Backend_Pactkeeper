@@ -104,7 +104,13 @@ $baseProbes = @(
     @{ Id="LS-11"; Group="Auth_Security";  Name="POST /api/Auth/login rejects wrong credentials"; Method="POST"; Path="/api/Auth/login"; Expected=@(401); Body='{"username":"nonexistent_qa_user","password":"WrongPassword123!"}' },
     @{ Id="LS-12"; Group="Auth_Security";  Name="POST /api/Auth/login rejects empty credentials"; Method="POST"; Path="/api/Auth/login"; Expected=@(400,401); Body='{"username":"","password":""}' },
     @{ Id="LS-13"; Group="Auth_Security";  Name="POST /api/Auth/google rejects malformed ID token"; Method="POST"; Path="/api/Auth/google"; Expected=@(400,401); Body='{"idToken":"invalid.jwt.token"}' },
+    @{ Id="LS-13b"; Group="Auth_Security"; Name="POST /api/Auth/exchange-code rejects invalid code"; Method="POST"; Path="/api/Auth/exchange-code"; Expected=@(401); Body='{"code":"invalid_qa_code"}' },
+    @{ Id="LS-13c"; Group="Auth_Security"; Name="GET /api/Auth/google-callback?error=cancelled returns cancelled page"; Method="GET"; Path="/api/Auth/google-callback?error=cancelled"; Expected=@(200) },
     @{ Id="LS-14"; Group="RBAC_Anon";      Name="GET /api/admin/accounts rejects anonymous caller"; Method="GET"; Path="/api/admin/accounts"; Expected=@(401) },
+    @{ Id="LS-14b"; Group="RBAC_Anon";     Name="GET /api/admin/maintenance/status rejects anonymous caller"; Method="GET"; Path="/api/admin/maintenance/status"; Expected=@(401) },
+    @{ Id="LS-14c"; Group="RBAC_Anon";     Name="GET /api/admin/maintenance/history rejects anonymous caller"; Method="GET"; Path="/api/admin/maintenance/history"; Expected=@(401) },
+    @{ Id="LS-14d"; Group="RBAC_Anon";     Name="GET /api/Analytics/balance/drafts/active rejects anonymous caller"; Method="GET"; Path="/api/Analytics/balance/drafts/active"; Expected=@(401) },
+    @{ Id="LS-14e"; Group="RBAC_Anon";     Name="GET /api/Story/admin/summary rejects anonymous caller"; Method="GET"; Path="/api/Story/admin/summary"; Expected=@(401) },
     @{ Id="LS-15"; Group="RBAC_Anon";      Name="GET /api/admin/system-state rejects anonymous caller"; Method="GET"; Path="/api/admin/system-state"; Expected=@(401) },
     @{ Id="LS-16"; Group="RBAC_Anon";      Name="GET /api/Payment/admin/orders rejects anonymous caller"; Method="GET"; Path="/api/Payment/admin/orders"; Expected=@(401) },
     @{ Id="LS-17"; Group="RBAC_Anon";      Name="GET /api/Analytics/balance rejects anonymous caller"; Method="GET"; Path="/api/Analytics/balance"; Expected=@(401) },
@@ -155,7 +161,11 @@ if (-not [string]::IsNullOrEmpty($AdminPassword)) {
             @{ Id="LS-40"; Name="Admin reads quest reward rules"; Path="/api/rewardrule"; Expected=@(200) },
             @{ Id="LS-41"; Name="Admin reads quest funnel stats"; Path="/api/rewardrule/stats"; Expected=@(200) },
             @{ Id="LS-42"; Name="Admin reads PayOS payment orders"; Path="/api/Payment/admin/orders"; Expected=@(200) },
-            @{ Id="LS-43"; Name="Admin reads support ticket queue"; Path="/api/support/tickets/admin"; Expected=@(200) }
+            @{ Id="LS-43"; Name="Admin reads support ticket queue"; Path="/api/support/tickets/admin"; Expected=@(200) },
+            @{ Id="LS-43b"; Name="Admin reads maintenance status"; Path="/api/admin/maintenance/status"; Expected=@(200) },
+            @{ Id="LS-43c"; Name="Admin reads maintenance history"; Path="/api/admin/maintenance/history?limit=10"; Expected=@(200) },
+            @{ Id="LS-43d"; Name="Admin reads active balance draft"; Path="/api/Analytics/balance/drafts/active"; Expected=@(200,204) },
+            @{ Id="LS-43e"; Name="Admin reads story completion summary"; Path="/api/Story/admin/summary"; Expected=@(200) }
         )
         foreach ($p in $adminProbes) {
             $null = Add-ProbeResult (Invoke-ApiProbe -Id $p.Id -Group "RBAC_Admin" -Name $p.Name -Method "GET" -Path $p.Path -ExpectedStatuses $p.Expected -BearerToken $admToken)
@@ -176,6 +186,9 @@ if (-not [string]::IsNullOrEmpty($ModeratorPassword)) {
             @{ Id="LS-49"; Name="Moderator reads allowed quest funnel stats (200)"; Path="/api/rewardrule/stats"; Expected=@(200) },
             @{ Id="LS-50"; Name="Moderator reads allowed support tickets (200)"; Path="/api/support/tickets/admin"; Expected=@(200) },
             @{ Id="LS-51"; Name="Moderator reads allowed online players (200)"; Path="/api/admin/online-players"; Expected=@(200) },
+            @{ Id="LS-51b"; Name="Moderator reads allowed maintenance status (200)"; Path="/api/admin/maintenance/status"; Expected=@(200) },
+            @{ Id="LS-51c"; Name="Moderator reads allowed active balance draft (200/204)"; Path="/api/Analytics/balance/drafts/active"; Expected=@(200,204) },
+            @{ Id="LS-51d"; Name="Moderator reads allowed story summary (200)"; Path="/api/Story/admin/summary"; Expected=@(200) },
             @{ Id="LS-52"; Name="Moderator blocked from Admin-only accounts (403)"; Path="/api/admin/accounts"; Expected=@(403) },
             @{ Id="LS-53"; Name="Moderator blocked from Admin-only roles (403)"; Path="/api/admin/roles"; Expected=@(403) },
             @{ Id="LS-54"; Name="Moderator blocked from Admin-only audit logs (403)"; Path="/api/admin/audit-logs?limit=5"; Expected=@(403) },
@@ -208,13 +221,16 @@ if (-not [string]::IsNullOrEmpty($TechPassword)) {
             @{ Id="LS-69"; Name="TechSupport reads allowed support tickets (200)"; Path="/api/support/tickets/admin"; Expected=@(200) },
             @{ Id="LS-70"; Name="TechSupport reads allowed PayOS orders (200)"; Path="/api/Payment/admin/orders"; Expected=@(200) },
             @{ Id="LS-71"; Name="TechSupport reads allowed online players (200)"; Path="/api/admin/online-players"; Expected=@(200) },
+            @{ Id="LS-71b"; Name="TechSupport reads allowed maintenance status (200)"; Path="/api/admin/maintenance/status"; Expected=@(200) },
+            @{ Id="LS-71c"; Name="TechSupport reads allowed maintenance history (200)"; Path="/api/admin/maintenance/history?limit=10"; Expected=@(200) },
             @{ Id="LS-72"; Name="TechSupport blocked from Admin-only accounts (403)"; Path="/api/admin/accounts"; Expected=@(403) },
             @{ Id="LS-73"; Name="TechSupport blocked from Admin-only roles (403)"; Path="/api/admin/roles"; Expected=@(403) },
             @{ Id="LS-74"; Name="TechSupport blocked from Admin-only audit logs (403)"; Path="/api/admin/audit-logs?limit=5"; Expected=@(403) },
             @{ Id="LS-75"; Name="TechSupport blocked from Admin-only login history (403)"; Path="/api/admin/login-history?limit=5"; Expected=@(403) },
             @{ Id="LS-76"; Name="TechSupport blocked from Moderator balance analytics (403)"; Path="/api/Analytics/balance"; Expected=@(403) },
             @{ Id="LS-77"; Name="TechSupport blocked from Moderator live events (403)"; Path="/api/events/admin"; Expected=@(403) },
-            @{ Id="LS-78"; Name="TechSupport blocked from Moderator quest rules (403)"; Path="/api/rewardrule"; Expected=@(403) }
+            @{ Id="LS-78"; Name="TechSupport blocked from Moderator quest rules (403)"; Path="/api/rewardrule"; Expected=@(403) },
+            @{ Id="LS-79"; Name="TechSupport blocked from Moderator story summary (403)"; Path="/api/Story/admin/summary"; Expected=@(403) }
         )
         foreach ($p in $techProbes) {
             $null = Add-ProbeResult (Invoke-ApiProbe -Id $p.Id -Group "RBAC_TechSupport" -Name $p.Name -Method "GET" -Path $p.Path -ExpectedStatuses $p.Expected -BearerToken $techToken)

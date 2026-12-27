@@ -185,28 +185,69 @@ public class MatchController : ControllerBase
 
     [HttpGet("history")]
     [Authorize(Roles = "Player,Admin,Moderator,Technical Support,Support")]
-    public async Task<ActionResult<List<MatchSessionDto>>> GetMatchHistory()
+    public async Task<ActionResult<List<MatchSessionDto>>> GetMatchHistory([FromQuery] bool includeStory = false)
     {
         if (User.IsInRole("Admin") || User.IsInRole("Moderator") || User.IsInRole("Technical Support") || User.IsInRole("Support"))
         {
             var activeMatches = await _matchService.GetAllAsync();
             var historyMatches = await _historyService.GetAllAsync();
 
+            var availableLogIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var localPath = _serverConfig.LocalPath;
+            if (!string.IsNullOrWhiteSpace(localPath) && Directory.Exists(localPath))
+            {
+                try
+                {
+                    foreach (var filePath in Directory.EnumerateFiles(localPath, "*.log"))
+                    {
+                        var mid = Path.GetFileNameWithoutExtension(filePath);
+                        if (!string.IsNullOrWhiteSpace(mid))
+                            availableLogIds.Add(mid.Trim());
+                    }
+                }
+                catch
+                {
+                    // Non-fatal: fall back to empty log file set if directory cannot be enumerated
+                }
+            }
+
             var list = new List<MatchSessionDto>();
             if (activeMatches != null)
             {
                 list.AddRange(activeMatches
-                    .Where(m => !string.Equals(m.Mode, "story", StringComparison.OrdinalIgnoreCase))
+                    .Where(m => includeStory || !string.Equals(m.Mode, "story", StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(m => m.CreatedAt)
                     .Select(m => new MatchSessionDto(
-                        m.MatchId, m.Player1Id, m.Player2Id, m.ServerIp, m.ServerPort, m.Status, m.Mode
+                        m.MatchId,
+                        m.Player1Id,
+                        m.Player2Id,
+                        m.ServerIp,
+                        m.ServerPort,
+                        m.Status,
+                        m.Mode,
+                        CreatedAt: m.CreatedAt,
+                        CompletedAt: null,
+                        WinnerPlayerId: null,
+                        HasLogFile: !string.IsNullOrWhiteSpace(m.MatchId) && availableLogIds.Contains(m.MatchId.Trim())
                     )));
             }
             if (historyMatches != null)
             {
                 list.AddRange(historyMatches
-                    .Where(m => !string.Equals(m.Mode, "story", StringComparison.OrdinalIgnoreCase))
+                    .Where(m => includeStory || !string.Equals(m.Mode, "story", StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(m => m.CompletedAt != default ? m.CompletedAt : m.CreatedAt)
                     .Select(m => new MatchSessionDto(
-                        m.MatchId, m.Player1Id, m.Player2Id, m.ServerIp, m.ServerPort, m.Status, m.Mode
+                        m.MatchId,
+                        m.Player1Id,
+                        m.Player2Id,
+                        m.ServerIp,
+                        m.ServerPort,
+                        m.Status,
+                        m.Mode,
+                        CreatedAt: m.CreatedAt != default ? m.CreatedAt : m.CompletedAt,
+                        CompletedAt: m.CompletedAt != default ? m.CompletedAt : m.CreatedAt,
+                        WinnerPlayerId: m.Result?.WinnerId,
+                        HasLogFile: !string.IsNullOrWhiteSpace(m.MatchId) && availableLogIds.Contains(m.MatchId.Trim())
                     )));
             }
             return Ok(list);
@@ -218,8 +259,18 @@ public class MatchController : ControllerBase
         var matches = await _historyService.GetByPlayerIdAsync(playerId);
         return Ok(matches
             .Where(m => !string.Equals(m.Mode, "story", StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(m => m.CompletedAt != default ? m.CompletedAt : m.CreatedAt)
             .Select(m => new MatchSessionDto(
-                m.MatchId, m.Player1Id, m.Player2Id, m.ServerIp, m.ServerPort, m.Status, m.Mode
+                m.MatchId,
+                m.Player1Id,
+                m.Player2Id,
+                m.ServerIp,
+                m.ServerPort,
+                m.Status,
+                m.Mode,
+                CreatedAt: m.CreatedAt != default ? m.CreatedAt : m.CompletedAt,
+                CompletedAt: m.CompletedAt != default ? m.CompletedAt : m.CreatedAt,
+                WinnerPlayerId: m.Result?.WinnerId
             )).ToList());
     }
 
@@ -584,12 +635,27 @@ public class MatchController : ControllerBase
         {
             var session = await _matchService.GetByMatchIdAsync(cleanMatchId);
             var history = session == null ? await _historyService.GetByMatchIdAsync(cleanMatchId) : null;
+            var matchExists = session != null || history != null;
             var currentStatus = session?.Status ?? history?.Status ?? "not_found";
+            var serverIp = session?.ServerIp ?? history?.ServerIp;
+            var serverPort = session?.ServerPort ?? history?.ServerPort;
+            var mode = session?.Mode ?? history?.Mode;
+            DateTime? completedAt = history != null
+                ? (history.CompletedAt != default ? history.CompletedAt : history.CreatedAt)
+                : null;
 
             return NotFound(new {
-                message = $"No server log file found for match '{cleanMatchId}'.",
+                message = matchExists
+                    ? $"Match '{cleanMatchId}' exists in match history, but its server log file '{fileName}' is no longer available on this server."
+                    : $"No match or server log file found for Match ID '{cleanMatchId}'.",
+                reason = matchExists ? "log_file_unavailable" : "match_not_found",
+                matchExists,
                 matchId = cleanMatchId,
+                mode,
                 status = currentStatus,
+                serverIp,
+                serverPort,
+                completedAt,
                 logPath = fileName
             });
         }

@@ -7,7 +7,11 @@ public record MatchSessionDto(
     string ServerIp,
     int ServerPort,
     string Status,
-    string Mode
+    string Mode,
+    DateTime? CreatedAt = null,
+    DateTime? CompletedAt = null,
+    string? WinnerPlayerId = null,
+    bool? HasLogFile = null
 );
 
 public record VerifyPlayerRequestDto(string Token);

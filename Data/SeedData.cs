@@ -831,7 +831,7 @@ public static class SeedData
             IsActive = true,
             StartDate = null,
             ExpiryDate = null,
-            PityThreshold = 80,
+            PityThreshold = 30,
             Items =
             [
                 // Tier 3 - units (rarest); ClassId must be in UnitDefinition.ClassIds

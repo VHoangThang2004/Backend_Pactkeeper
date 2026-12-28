@@ -13,7 +13,9 @@ public record GachaPullResultItemDto(
 public record GachaPullResponseDto(
     List<GachaPullResultItemDto> Results,
     int GemsSpent,
-    int GemsRemaining
+    int GemsRemaining,
+    int PullsSinceRare = 0,          // on this banner, after this pull
+    bool GuaranteedFeatured = false  // the next unit will be a featured one
 );
 
 public record GachaHistoryEntryDto(

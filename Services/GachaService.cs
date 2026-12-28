@@ -21,7 +21,7 @@ public class GachaService(
     /// <summary>
     /// Executes a gacha pull (Single, Five, or Ten) for a player on a banner:
     /// validates banner window/pull option/gems, runs either the deterministic onboarding pull
-    /// or weighted RNG with hard pity + 50/50 featured guarantee, applies rewards/duplicates,
+    /// or weighted RNG with hard pity + "missed the featured unit, get it next", applies rewards/duplicates,
     /// and persists the updated profile, GachaResult history, and action telemetry.
     /// </summary>
     public async Task<(GachaPullResponseDto? Response, string? Error)> PullAsync(
@@ -115,14 +115,14 @@ public class GachaService(
         }
         else
         {
-            // Branch B — Standard Weighted Draw with hard-pity & 50/50 featured tracking
+            // Branch B — Standard Weighted Draw with hard pity; after an off-banner unit the next unit is a featured one
             int totalWeight = banner.Items.Sum(i => Math.Max(0, i.Weight));
             if (totalWeight <= 0)
             {
                 return (null, "Banner reward pool weights must total more than 0.");
             }
 
-            // Partition pool for pity resolution: high-tier items (featured or Tier >= 3) and featured vs. off-banner
+            // High-tier items (featured or Tier >= 3) reset the pity counter
             var highTierItems = banner.Items.Where(i => i.IsFeatured || i.RewardTier >= 3).ToList();
             if (highTierItems.Count == 0)
             {
@@ -130,59 +130,24 @@ public class GachaService(
                 highTierItems = banner.Items.Where(i => i.RewardTier == maxTier).ToList();
             }
             var featuredItems = banner.Items.Where(i => i.IsFeatured).ToList();
-            var nonFeaturedHighTier = highTierItems.Where(i => !i.IsFeatured).ToList();
 
             for (int i = 0; i < PullCount(pullType); i++)
             {
                 pityState.PullsSinceRare++;
 
-                BannerItem item;
                 bool pityTriggered = banner.PityThreshold is int threshold
                     && threshold > 0
-                    && pityState.PullsSinceRare >= threshold
-                    && highTierItems.Count > 0;
+                    && pityState.PullsSinceRare >= threshold;
 
-                if (pityTriggered)
+                // Pity only forces a unit; which one follows the banner's own odds, so it is never worse than a lucky pull
+                var item = DrawWeightedItem(pityTriggered ? highTierItems : banner.Items);
+                if (highTierItems.Contains(item))
                 {
-                    // Hard pity reached: guarantee featured if GuaranteedFeatured is set, otherwise 50/50
-                    if (featuredItems.Count > 0)
-                    {
-                        if (pityState.GuaranteedFeatured || nonFeaturedHighTier.Count == 0)
-                        {
-                            item = DrawWeightedItem(featuredItems);
-                            pityState.GuaranteedFeatured = false;
-                        }
-                        //roll 50/50
-                        else if (Random.Shared.Next(2) == 0)
-                        {
-                            item = DrawWeightedItem(featuredItems);
-                            pityState.GuaranteedFeatured = false;
-                        }
-                        else
-                        {
-                            item = DrawWeightedItem(nonFeaturedHighTier);
-                            pityState.GuaranteedFeatured = true;
-                        }
-                    }
-                    else
-                    {
-                        item = DrawWeightedItem(highTierItems);
-                    }
-
+                    // The last unit was not the featured one: this one is, however it was pulled
+                    if (pityState.GuaranteedFeatured && featuredItems.Count > 0)
+                        item = DrawWeightedItem(featuredItems);
+                    pityState.GuaranteedFeatured = featuredItems.Count > 0 && !item.IsFeatured;
                     pityState.PullsSinceRare = 0;
-                }
-                else
-                {
-                    // Normal weighted draw; hitting a rare/featured item early also resets pity and updates 50/50 state
-                    item = DrawWeightedItem(banner.Items);
-                    if (item.IsFeatured || item.RewardTier >= 3)
-                    {
-                        pityState.PullsSinceRare = 0;
-                        if (featuredItems.Count > 0)
-                        {
-                            pityState.GuaranteedFeatured = !item.IsFeatured;
-                        }
-                    }
                 }
 
                 // Mutate profile in place (grants item/unit or awards duplicate compensation gems)
@@ -226,7 +191,7 @@ public class GachaService(
 
         Console.WriteLine($"[Gacha] {playerId} pulled {PullCount(pullType)}x on '{banner.Name}', spent {option.Price} gems, remaining {profile.Gems}");
 
-        return (new GachaPullResponseDto(results, option.Price, profile.Gems), null);
+        return (new GachaPullResponseDto(results, option.Price, profile.Gems, pityState.PullsSinceRare, pityState.GuaranteedFeatured), null);
     }
 
     public async Task<GachaHistoryResponseDto> GetHistoryAsync(

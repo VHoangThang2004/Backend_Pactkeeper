@@ -175,4 +175,50 @@ public class FN22_GachaServiceTests
         Assert.Equal(6, resp.Results[0].Reward.DefinitionId);
         Assert.Equal("NeedUnitConfig", profile.OnboardingStage);
     }
+
+    /// <summary>Every pull is a unit, and by weight always the off-banner one: a featured unit can only come from the guarantee.</summary>
+    private static GachaBanner CreateUnluckyBanner() => new()
+    {
+        Id = "banner-std", Name = "Slay them all!", IsActive = true, PityThreshold = 30,
+        PullOptions = [new PullOption { PullType = PullType.Single, Price = 0 }, new PullOption { PullType = PullType.Ten, Price = 0 }],
+        Items =
+        [
+            new BannerItem { Reward = new Reward { Type = RewardType.Unit, DefinitionId = 1, ClassId = 1 }, RewardTier = 3, Weight = 100 },
+            new BannerItem { Reward = new Reward { Type = RewardType.Unit, DefinitionId = 7, ClassId = 3 }, RewardTier = 3, Weight = 0, IsFeatured = true }
+        ]
+    };
+
+    [Fact] // UTCID10 [N]
+    public async Task UTCID10_PullAsync_AfterAnOffBannerUnit_TheNextUnitIsFeatured_WithoutWaitingForPity()
+    {
+        var (svc, profile, _) = CreateSut(CreateUnluckyBanner());
+        profile.GachaPityByBanner["banner-std"].GuaranteedFeatured = false;
+
+        var (resp, _) = await svc.PullAsync("p1", "banner-std", PullType.Ten);
+
+        Assert.Equal([1, 7, 1, 7, 1, 7, 1, 7, 1, 7], resp!.Results.Select(r => r.Reward.DefinitionId));
+        Assert.False(resp.GuaranteedFeatured);
+
+        (resp, _) = await svc.PullAsync("p1", "banner-std", PullType.Single);
+        Assert.Equal(1, resp!.Results[0].Reward.DefinitionId);
+        Assert.True(resp.GuaranteedFeatured);
+    }
+
+    [Theory] // UTCID11 [B]
+    [InlineData(28, false)]
+    [InlineData(29, true)]
+    [InlineData(65, true)] // counters from before the threshold was lowered
+    public async Task UTCID11_PullAsync_Pity30_ForcesAUnitWithTheBannersOwnOdds(int pullsBefore, bool forced)
+    {
+        var banner = CreateUnluckyBanner();
+        banner.Items.Add(new BannerItem { Reward = new Reward { Type = RewardType.Weapon, DefinitionId = 7 }, RewardTier = 1, Weight = 1_000_000_000 });
+        var (svc, profile, _) = CreateSut(banner, pullsSinceRare: pullsBefore);
+        profile.GachaPityByBanner["banner-std"].GuaranteedFeatured = false;
+
+        var (resp, _) = await svc.PullAsync("p1", "banner-std", PullType.Single);
+
+        Assert.Equal(forced ? RewardType.Unit : RewardType.Weapon, resp!.Results[0].Reward.Type);
+        Assert.Equal(forced ? 0 : pullsBefore + 1, resp.PullsSinceRare);
+        if (forced) Assert.Equal(1, resp.Results[0].Reward.DefinitionId); // 100 to 0 against the featured one, not 50/50
+    }
 }

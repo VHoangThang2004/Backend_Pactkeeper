@@ -98,6 +98,17 @@ public class StateTransitionApiTests
         Assert.Equal(0, updated!.GachaPityByBanner[banner.Id].PullsSinceRare);
         Assert.Equal(0, updated.Gems);
 
+        // The banner list carries the caller's own counter; a guest gets 0
+        updated.GachaPityByBanner[banner.Id] = new GachaPityState { PullsSinceRare = 12, GuaranteedFeatured = true };
+        await host.Profiles.UpdateAsync(updated.Id, updated);
+        var mine = (await client.GetFromJsonAsync<List<GachaBannerDto>>("/api/gachabanner/active"))!.Single(b => b.Id == banner.Id);
+        Assert.Equal((12, true), (mine.PullsSinceRare, mine.GuaranteedFeatured));
+        using var guest = host.Server.CreateClient();
+        var theirs = (await guest.GetFromJsonAsync<List<GachaBannerDto>>("/api/gachabanner/active"))!.Single(b => b.Id == banner.Id);
+        Assert.Equal((0, false), (theirs.PullsSinceRare, theirs.GuaranteedFeatured));
+        updated.GachaPityByBanner[banner.Id] = new GachaPityState();
+        await host.Profiles.UpdateAsync(updated.Id, updated);
+
         // Invalid transition: pulling with 0 gems rejected (400), pity stays 0
         var failRes = await client.PostAsJsonAsync("/api/gacha/pull", new GachaPullRequestDto(banner.Id, PullType.Single));
         Assert.Equal(HttpStatusCode.BadRequest, failRes.StatusCode);

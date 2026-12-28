@@ -19,10 +19,16 @@ public class GachaBannerController : ControllerBase
     // Entry point for client banner discovery: returns IsActive banners within StartDate..ExpiryDate.
     [HttpGet("active")]
     [AllowAnonymous]
-    public async Task<ActionResult<List<GachaBannerDto>>> GetActive()
+    public async Task<ActionResult<List<GachaBannerDto>>> GetActive([FromServices] IPlayerProfileService profiles)
     {
         var banners = await _service.GetActiveAsync();
-        return Ok(banners.Select(ToDto).ToList());
+
+        // A logged-in player also gets their own counters
+        var playerId = User.FindFirst("PlayerId")?.Value;
+        var pity = playerId == null ? null : (await profiles.GetByFilterAsync(p => p.PlayerId == playerId))?.GachaPityByBanner;
+        return Ok(banners.Select(b => pity != null && pity.TryGetValue(b.Id, out var state)
+            ? ToDto(b) with { PullsSinceRare = state.PullsSinceRare, GuaranteedFeatured = state.GuaranteedFeatured }
+            : ToDto(b)).ToList());
     }
 
     // GET /api/gachabanner — all banners including inactive, admin only

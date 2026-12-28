@@ -12,7 +12,7 @@ public class GachaController(IGachaService gachaService) : ControllerBase
 {
     // POST /api/gacha/pull
     // Main gacha pull endpoint: extracts PlayerId from JWT and delegates validation,
-    // pity/50-50 RNG, reward application, and persistence to GachaService.PullAsync.
+    // pity RNG, reward application, and persistence to GachaService.PullAsync.
     [HttpPost("pull")]
     public async Task<ActionResult<GachaPullResponseDto>> Pull([FromBody] GachaPullRequestDto dto)
     {

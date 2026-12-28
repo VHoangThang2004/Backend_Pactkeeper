@@ -50,7 +50,9 @@ public record GachaBannerDto(
     DateTime? ExpiryDate,
     int? PityThreshold,
     DateTime CreatedAt,
-    string? BannerImageUrl = null
+    string? BannerImageUrl = null,
+    int PullsSinceRare = 0,          // of the player who asks; 0 for guests
+    bool GuaranteedFeatured = false
 );
 
 public record GachaBannerStatsDto(

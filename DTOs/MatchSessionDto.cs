@@ -1,3 +1,5 @@
+using GameInventoryApi.Models;
+
 namespace GameInventoryApi.DTOs;
 
 public record MatchSessionDto(
@@ -24,8 +26,28 @@ public record MatchSessionJoinInfoDto(
     int ServerPort,
     string Mode,
     string Player1Name,
-    string Player2Name
-);
+    string Player2Name,
+    MatchPlayerDto? Player1 = null,
+    MatchPlayerDto? Player2 = null
+)
+{
+    public static MatchSessionJoinInfoDto From(MatchSession match, PlayerProfile? p1, PlayerProfile? p2) => new(
+        match.MatchId,
+        match.ServerIp,
+        match.ServerPort,
+        match.Mode,
+        p1?.Username ?? match.Player1Id,
+        p2?.Username ?? match.Player2Id,
+        MatchPlayerDto.From(match.Player1Id, p1),
+        MatchPlayerDto.From(match.Player2Id, p2));
+}
+
+/// <summary>What the match found screen shows of a player. Never their team: that stays secret until the battle.</summary>
+public record MatchPlayerDto(string PlayerId, int Level, int Rating, int ShownUnitId)
+{
+    public static MatchPlayerDto From(string playerId, PlayerProfile? p) =>
+        new(playerId, p?.Level ?? 1, p?.Rating ?? 0, p?.ShownUnitId ?? 0);
+}
 
 public record StartMatchRequestDto(
     string Player1Id,

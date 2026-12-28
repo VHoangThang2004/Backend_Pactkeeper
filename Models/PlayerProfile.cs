@@ -33,6 +33,16 @@ public class PlayerProfile
     public int RankLosses { get; set; } = 0;
     public int AvatarId { get; set; } = 0;
     public string Signature { get; set; } = string.Empty;
+
+    /// <summary>The unit the player chose to stand for them in large pictures. 0 = not chosen.</summary>
+    public int RepresentativeUnitId { get; set; } = 0;
+
+    /// <summary>The unit to show: the chosen one while it is owned, otherwise the first owned one, 0 without any.</summary>
+    [BsonIgnore]
+    public int ShownUnitId => OwnedUnits.Any(u => u.UnitDefinitionUId == RepresentativeUnitId)
+        ? RepresentativeUnitId
+        : OwnedUnits.FirstOrDefault()?.UnitDefinitionUId ?? 0;
+
     public DateTime LastLogin { get; set; } = DateTime.UtcNow;
 
     public bool IsBanned { get; set; } = false;

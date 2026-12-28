@@ -27,5 +27,6 @@ public interface IPlayerProfileService
     Task<bool> SetOnboardingStageAsync(string playerId, string stage);
     Task<(bool Success, string? Error)> SetAvatarAsync(string playerId, int avatarId);
     Task<(bool Success, string? Error)> SetSignatureAsync(string playerId, string? signature);
+    Task<(bool Success, string? Error)> SetRepresentativeAsync(string playerId, int unitId);
     Task<bool> TryGrantTutorialGachaGemsOnceAsync(string playerId, int gemsAmount);
 }

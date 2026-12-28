@@ -4,6 +4,7 @@ public record UpdateSkillDto(int SkillId);
 public record UpdateAvatarDto(int AvatarId);
 public record PlayerAvatarDto(string PlayerId, int AvatarId);
 public record UpdateSignatureDto(string? Signature);
+public record UpdateRepresentativeDto(int UnitId);
 
 public record UpdateUnitWeaponDto(string? OwnedWeaponId);
 

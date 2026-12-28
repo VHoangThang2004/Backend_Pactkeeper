@@ -336,6 +336,19 @@ public class PlayerProfileService : IPlayerProfileService
         return (true, null);
     }
 
+    public async Task<(bool Success, string? Error)> SetRepresentativeAsync(string playerId, int unitId)
+    {
+        var profile = await _repository.GetByFilterAsync(p => p.PlayerId == playerId);
+        if (profile == null)
+            return (false, "Profile not found.");
+        if (profile.OwnedUnits.All(u => u.UnitDefinitionUId != unitId))
+            return (false, "You do not own this unit.");
+
+        profile.RepresentativeUnitId = unitId;
+        await _repository.UpdateAsync(profile.Id, profile);
+        return (true, null);
+    }
+
     private static int GetOnboardingStageOrder(string? stage) => stage switch
     {
         "PendingChapter0" => 0,

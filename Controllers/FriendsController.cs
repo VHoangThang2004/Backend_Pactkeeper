@@ -279,14 +279,7 @@ public class FriendsController : ControllerBase
         var p1 = await _profileService.GetByFilterAsync(p => p.PlayerId == match.Player1Id);
         var p2 = await _profileService.GetByFilterAsync(p => p.PlayerId == match.Player2Id);
 
-        var joinInfo = new MatchSessionJoinInfoDto(
-            match.MatchId,
-            match.ServerIp,
-            match.ServerPort,
-            match.Mode,
-            p1?.Username ?? match.Player1Id,
-            p2?.Username ?? match.Player2Id
-        );
+        var joinInfo = MatchSessionJoinInfoDto.From(match, p1, p2);
 
         await _lobbyHub.Clients.Group(invite.SenderPlayerId).SendAsync("MatchReady", joinInfo);
         await _lobbyHub.Clients.Group(receiverId).SendAsync("MatchReady", joinInfo);

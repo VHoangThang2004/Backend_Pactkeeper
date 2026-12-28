@@ -315,12 +315,16 @@ public class AuthService : IAuthService
         }
     }
 
+    private const int MaxUsernameLength = 20; // what the screens have room for
+
     public async Task<(bool Success, string? Error)> ChangeUsernameAsync(string playerId, string newUsername)
     {
         if (string.IsNullOrWhiteSpace(newUsername))
             return (false, "Username cannot be empty.");
 
         newUsername = newUsername.Trim();
+        if (newUsername.Length > MaxUsernameLength)
+            return (false, $"Username can have at most {MaxUsernameLength} characters.");
 
         var existing = await _userRepository.GetByFilterAsync(u => u.Id != playerId && u.Username == newUsername);
         if (existing != null)

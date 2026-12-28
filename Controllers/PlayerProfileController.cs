@@ -73,6 +73,16 @@ public class PlayerProfileController : ControllerBase
         return success ? NoContent() : BadRequest(error);
     }
 
+    [HttpPatch("representative")]
+    public async Task<ActionResult> UpdateRepresentative([FromBody] UpdateRepresentativeDto dto)
+    {
+        var playerId = User.FindFirst("PlayerId")?.Value;
+        if (playerId == null) return Unauthorized();
+
+        var (success, error) = await _service.SetRepresentativeAsync(playerId, dto.UnitId);
+        return success ? NoContent() : BadRequest(error);
+    }
+
     // GET /api/playerprofile/units
     [HttpGet("units")]
     public async Task<ActionResult<List<UnitConfigDto>>> GetMyUnits()

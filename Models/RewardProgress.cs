@@ -16,4 +16,7 @@ public class RewardProgress
     public DateTime? CompletedAt { get; set; }
     public bool IsReceived { get; set; }
     public DateTime? ReceivedAt { get; set; }
+
+    /// <summary>Daily / weekly quests: start of the day or week this progress belongs to.</summary>
+    public DateTime? CycleStart { get; set; }
 }

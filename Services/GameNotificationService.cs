@@ -60,12 +60,16 @@ public class GameNotificationService : IGameNotificationService
         if (duplicateMaintenanceIds.Count > 0)
             ordered.RemoveAll(n => duplicateMaintenanceIds.Contains(n.Id));
 
+        // After collapsing: deleting the newest notice must not bring back an older copy of it
+        ordered.RemoveAll(n => n.HiddenByPlayerIds?.Contains(playerId) == true);
+
         var profile = _profileRepository == null
             ? null
             : await _profileRepository.GetByFilterAsync(p => p.PlayerId == playerId);
         var claimed = profile?.ClaimedMaintenanceNotificationIds ?? [];
         foreach (var notification in ordered)
             notification.IsClaimed = notification.RewardGems <= 0
+                || notification.RewardClaimed
                 || claimed.Contains(notification.Id);
         return ordered;
     }
@@ -89,8 +93,7 @@ public class GameNotificationService : IGameNotificationService
 
         if (notif.PlayerId == playerId)
         {
-            notif.Read = true;
-            await _repository.UpdateAsync(notificationId, notif);
+            await SetReadAsync(notificationId);
             return true;
         }
 
@@ -116,8 +119,7 @@ public class GameNotificationService : IGameNotificationService
 
         foreach (var notif in playerNotifs.Where(n => n.ExpiresAt == null || n.ExpiresAt > now))
         {
-            notif.Read = true;
-            await _repository.UpdateAsync(notif.Id, notif);
+            await SetReadAsync(notif.Id);
         }
 
         var globalNotifs = await _repository.GetAllByFilterAsync(n =>
@@ -168,6 +170,68 @@ public class GameNotificationService : IGameNotificationService
         return notif;
     }
 
+    // Only this one field: saving the whole mail could undo a claim made at the same moment
+    private Task SetReadAsync(string id) => _repository.FindOneAndUpdateAsync(
+        n => n.Id == id, Builders<GameNotification>.Update.Set(n => n.Read, true));
+
+    private async Task<ClaimMaintenanceRewardResult> ClaimQuestMailAsync(string playerId, string id, int gems)
+    {
+        var claimed = await _repository.FindOneAndUpdateAsync(n => n.Id == id && !n.RewardClaimed,
+            Builders<GameNotification>.Update.Set(n => n.RewardClaimed, true));
+
+        if (claimed != null)
+        {
+            PlayerProfile? paid = null;
+            try
+            {
+                paid = await _profileRepository!.FindOneAndUpdateAsync(p => p.PlayerId == playerId,
+                    Builders<PlayerProfile>.Update.Inc(p => p.Gems, gems));
+            }
+            finally
+            {
+                if (paid == null) // not paid: let the player claim again
+                    await _repository.FindOneAndUpdateAsync(n => n.Id == id,
+                        Builders<GameNotification>.Update.Set(n => n.RewardClaimed, false));
+            }
+            if (paid == null) return new(false, false, "Player profile not found.");
+        }
+
+        var profile = await _profileRepository!.GetByFilterAsync(p => p.PlayerId == playerId);
+        return new(true, claimed == null, claimed == null ? "Reward already claimed." : "Reward claimed.",
+            gems, profile?.Gems ?? 0);
+    }
+
+    public async Task<string?> DeleteAsync(string playerId, string notificationId)
+    {
+        var mail = (await GetPlayerGameNotificationsAsync(playerId)).FirstOrDefault(n => n.Id == notificationId);
+        if (mail == null) return "Mail not found.";
+        if (!mail.IsClaimed) return "Claim the reward before deleting this mail.";
+        await RemoveForPlayerAsync(playerId, mail);
+        return null;
+    }
+
+    public async Task<int> DeleteReadAsync(string playerId)
+    {
+        var old = (await GetPlayerGameNotificationsAsync(playerId))
+            .Where(n => n.IsClaimed && (n.PlayerId == playerId ? n.Read : n.ReadByPlayerIds?.Contains(playerId) == true))
+            .ToList();
+        foreach (var mail in old)
+            await RemoveForPlayerAsync(playerId, mail);
+        return old.Count;
+    }
+
+    // A mail to everyone must stay for the others; a maintenance mail must stay so that a retry
+    // finds it instead of sending the same gems again. Those are only hidden from this player.
+    private async Task RemoveForPlayerAsync(string playerId, GameNotification mail)
+    {
+        string id = mail.Id;
+        if (mail.PlayerId == playerId && string.IsNullOrEmpty(mail.MaintenanceCycleId))
+            await _repository.DeleteAsync(id);
+        else
+            await _repository.FindOneAndUpdateAsync(n => n.Id == id,
+                Builders<GameNotification>.Update.AddToSet(n => n.HiddenByPlayerIds, playerId));
+    }
+
     public async Task<GameNotification> UpsertMaintenanceNotificationAsync(
         string playerId,
         string maintenanceCycleId,
@@ -198,6 +262,7 @@ public class GameNotificationService : IGameNotificationService
         existing.ExpiresAt = expiresAt;
         existing.RewardGems = Math.Max(0, rewardGems);
         existing.Read = false;
+        existing.HiddenByPlayerIds = [];
         await _repository.UpdateAsync(existing.Id, existing);
         return existing;
     }
@@ -214,6 +279,12 @@ public class GameNotificationService : IGameNotificationService
         int gems = Math.Max(0, notification.RewardGems);
         if (gems == 0)
             return new(false, false, "This notification has no claimable reward.");
+
+        if (notification.ExpiresAt <= DateTime.UtcNow)
+            return new(false, false, "This mail has expired.");
+
+        if (notification.Type == QuestCycle.MailType)
+            return await ClaimQuestMailAsync(playerId, notificationId, gems);
 
         var profileFilter = (System.Linq.Expressions.Expression<Func<PlayerProfile, bool>>)(p =>
             p.PlayerId == playerId && !p.ClaimedMaintenanceNotificationIds.Contains(notificationId));

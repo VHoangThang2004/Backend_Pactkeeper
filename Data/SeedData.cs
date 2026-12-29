@@ -15,6 +15,8 @@ public static class SeedData
         await SeedGachaBannersAsync(database);
         await SeedChapterConfigsAsync(database);
         await SeedRewardRulesAsync(database);
+        await SeedRepeatingQuestsAsync(database);
+        await EnsureMailExpiryAsync(database);
         await SeedGameVersionConfigAsync(database);
     }
 
@@ -883,6 +885,63 @@ public static class SeedData
 
         await col.InsertOneAsync(standardBanner);
         Console.WriteLine("[Seed] GachaBanners seeded.");
+    }
+
+    // Once: afterwards daily / weekly quests are managed in the admin panel (switch off, do not turn into Lifetime)
+    private static async Task SeedRepeatingQuestsAsync(IMongoDatabase database)
+    {
+        var col = database.GetCollection<RewardRule>("RewardRules");
+        if (await col.CountDocumentsAsync(r => r.ResetPeriod == PurchaseLimitReset.Daily || r.ResetPeriod == PurchaseLimitReset.Weekly) > 0)
+            return;
+
+        await col.InsertManyAsync(RepeatingQuests());
+        Console.WriteLine("[Seed] Daily and weekly quests added.");
+    }
+
+    public static List<RewardRule> RepeatingQuests()
+    {
+        static RewardRule Quest(PurchaseLimitReset period, string title, string text, string action, int count, int gems,
+            RewardCondition? condition = null, string? accumulate = null) => new()
+        {
+            Title = title,
+            Description = text,
+            ActionType = action,
+            Conditions = condition == null ? [] : [condition],
+            AccumulateField = accumulate,
+            TargetCount = count,
+            Reward = new() { Type = RewardType.Gems, Amount = gems },
+            ResetPeriod = period,
+        };
+        static RewardCondition Won() => new() { Field = "won", Op = "==", Value = "true" };
+
+        return
+        [
+            Quest(PurchaseLimitReset.Daily, "Report for Duty", "Finish 1 match against another player.", "MatchResult", 1, 50),
+            Quest(PurchaseLimitReset.Daily, "Victory of the Day", "Win 1 match.", "MatchResult", 1, 50, Won()),
+            Quest(PurchaseLimitReset.Weekly, "Weekly Campaign", "Win 5 matches.", "MatchResult", 5, 300, Won()),
+            Quest(PurchaseLimitReset.Weekly, "Weekly Pacts", "Do 5 gacha pulls.", "GachaPull", 5, 200, accumulate: "pullCount"),
+        ];
+    }
+
+    // MongoDB deletes quest mails by itself once they expire. Other mails are not touched.
+    private static async Task EnsureMailExpiryAsync(IMongoDatabase database)
+    {
+        try
+        {
+            await database.GetCollection<GameNotification>("GameNotifications").Indexes.CreateOneAsync(
+                new CreateIndexModel<GameNotification>(
+                    Builders<GameNotification>.IndexKeys.Ascending(n => n.ExpiresAt),
+                    new CreateIndexOptions<GameNotification>
+                    {
+                        Name = "quest_mail_expiry",
+                        ExpireAfter = TimeSpan.Zero,
+                        PartialFilterExpression = Builders<GameNotification>.Filter.Eq(n => n.Type, QuestCycle.MailType),
+                    }));
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[Seed] Quest mail expiry index failed: {ex.Message}");
+        }
     }
 
     private static async Task SeedRewardRulesAsync(IMongoDatabase database)

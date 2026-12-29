@@ -44,6 +44,12 @@ public class GameNotification
     /// <summary>Maintenance compensation attached to this player-specific mail.</summary>
     public int RewardGems { get; set; }
 
+    /// <summary>Quest reward mails keep their claim here, so it disappears together with the mail.</summary>
+    public bool RewardClaimed { get; set; }
+
+    /// <summary>Players who deleted a mail that has to stay in the database (sent to everyone, or maintenance).</summary>
+    public List<string> HiddenByPlayerIds { get; set; } = [];
+
     [BsonIgnore]
     public bool IsClaimed { get; set; }
 }

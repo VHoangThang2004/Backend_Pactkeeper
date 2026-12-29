@@ -17,6 +17,9 @@ public class RewardEvaluationService(
     {
         var rules = await ruleRepository.GetAllByFilterAsync(r => r.ActionType == action.ActionType && r.IsActive);
 
+        if (rules.Any(r => r.ResetPeriod != PurchaseLimitReset.Lifetime))
+            await QuestCycle.RollOverAsync(action.PlayerId, ruleRepository, progressRepository, gameNotificationService);
+
         foreach (var rule in rules)
         {
             if (!rule.Conditions.All(c => EvaluateCondition(c, action.Facts)))
@@ -33,6 +36,7 @@ public class RewardEvaluationService(
                     RuleId = rule.Id,
                     CurrentCount = 0,
                     IsCompleted = false,
+                    CycleStart = rule.ResetPeriod == PurchaseLimitReset.Lifetime ? null : QuestCycle.Start(rule.ResetPeriod, DateTime.UtcNow),
                 };
                 await progressRepository.CreateAsync(progress);
             }
@@ -72,13 +76,15 @@ public class RewardEvaluationService(
             ? $"{rule.Reward.Amount:N0} Gems"
             : $"{rule.Reward.Type} reward";
 
-        try
+        // No saved notice for daily / weekly quests: up to two a day would fill the mailbox
+        if (rule.ResetPeriod == PurchaseLimitReset.Lifetime) try
         {
             await gameNotificationService.CreateGameNotificationAsync(
                 playerId,
-                "reward",
+                QuestCycle.MailType,
                 "Quest Completed",
-                $"\"{displayTitle}\" is complete! Visit Quests to claim your {rewardSummary}."
+                $"\"{displayTitle}\" is complete! Visit Quests to claim your {rewardSummary}.",
+                DateTime.UtcNow.AddDays(30)
             );
         }
         catch (Exception ex)

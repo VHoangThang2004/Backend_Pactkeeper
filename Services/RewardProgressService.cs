@@ -1,5 +1,6 @@
 using GameInventoryApi.Models;
 using GameInventoryApi.Repositories;
+using MongoDB.Driver;
 
 namespace GameInventoryApi.Services;
 
@@ -8,13 +9,19 @@ public class RewardProgressService(
     IMongoRepository<RewardRule> ruleRepository,
     IMongoRepository<StoryProgress> storyRepository,
     IChapterConfigService chapterConfigService,
-    IPlayerProfileService profileService) : IRewardProgressService
+    IPlayerProfileService profileService,
+    IMongoRepository<PlayerProfile> profileRepository,
+    IGameNotificationService gameNotificationService) : IRewardProgressService
 {
     public Task<List<RewardProgress>> GetAllAsync()
         => progressRepository.GetAllAsync();
 
+    public Task RollOverAsync(string playerId)
+        => QuestCycle.RollOverAsync(playerId, ruleRepository, progressRepository, gameNotificationService);
+
     public async Task<List<RewardProgress>> GetByPlayerIdAsync(string playerId)
     {
+        await RollOverAsync(playerId);
         var progressList = await progressRepository.GetAllByFilterAsync(p => p.PlayerId == playerId);
 
         // Reconcile StoryProgress reward rules against the player's actual StoryProgress watermark
@@ -112,6 +119,7 @@ public class RewardProgressService(
 
     public async Task<(bool Success, string? Error)> ClaimAsync(string playerId, string progressId)
     {
+        await RollOverAsync(playerId);
         var progress = await progressRepository.GetByIdAsync(progressId);
         if (progress == null || progress.PlayerId != playerId)
             return (false, "Reward progress not found.");
@@ -130,12 +138,34 @@ public class RewardProgressService(
         if (profile == null)
             return (false, "Player profile not found.");
 
-        PlayerProfileService.ApplyReward(profile, rule.Reward);
-        await profileService.UpdateAsync(profile.Id, profile);
+        // Atomic: two requests at the same moment must not both be paid
+        var cycle = progress.CycleStart;
+        var claimed = await progressRepository.FindOneAndUpdateAsync(
+            p => p.Id == progressId && p.IsCompleted && !p.IsReceived && p.CycleStart == cycle,
+            Builders<RewardProgress>.Update.Set(p => p.IsReceived, true).Set(p => p.ReceivedAt, DateTime.UtcNow));
+        if (claimed == null)
+            return (false, "Reward already claimed.");
 
-        progress.IsReceived = true;
-        progress.ReceivedAt = DateTime.UtcNow;
-        await progressRepository.UpdateAsync(progress.Id, progress);
+        try
+        {
+            if (rule.Reward.Type == RewardType.Gems)
+            {
+                await profileRepository.FindOneAndUpdateAsync(p => p.PlayerId == playerId,
+                    Builders<PlayerProfile>.Update.Inc(p => p.Gems, rule.Reward.Amount));
+            }
+            else
+            {
+                PlayerProfileService.ApplyReward(profile, rule.Reward);
+                await profileService.UpdateAsync(profile.Id, profile);
+            }
+        }
+        catch
+        {
+            // Not paid: let the player claim again
+            await progressRepository.FindOneAndUpdateAsync(p => p.Id == progressId && p.CycleStart == cycle,
+                Builders<RewardProgress>.Update.Set(p => p.IsReceived, false).Set(p => p.ReceivedAt, null));
+            throw;
+        }
 
         return (true, null);
     }

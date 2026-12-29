@@ -1,3 +1,5 @@
+using GameInventoryApi.Models;
+
 namespace GameInventoryApi.DTOs;
 
 public record RewardConditionDto(string Field, string Op, string Value);
@@ -9,7 +11,8 @@ public record CreateRewardRuleDto(
     int TargetCount,
     RewardDto Reward,
     string? Title = null,
-    string? Description = null
+    string? Description = null,
+    PurchaseLimitReset? ResetPeriod = null
 );
 
 public record UpdateRewardRuleDto(
@@ -19,7 +22,8 @@ public record UpdateRewardRuleDto(
     int TargetCount,
     RewardDto Reward,
     string? Title = null,
-    string? Description = null
+    string? Description = null,
+    PurchaseLimitReset? ResetPeriod = null
 );
 
 public record RewardRuleDto(
@@ -31,7 +35,9 @@ public record RewardRuleDto(
     RewardDto Reward,
     bool IsActive,
     string Title = "",
-    string Description = ""
+    string Description = "",
+    PurchaseLimitReset ResetPeriod = PurchaseLimitReset.Lifetime,
+    int SecondsUntilReset = 0
 );
 
 public record RewardRuleStatsDto(

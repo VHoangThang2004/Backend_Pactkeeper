@@ -17,6 +17,9 @@ public class RewardRule
     public int TargetCount { get; set; }
     public Reward Reward { get; set; } = new();
     public bool IsActive { get; set; } = true;
+
+    /// <summary>Lifetime = achievement; Daily / Weekly start over (see QuestCycle) and may only give gems.</summary>
+    public PurchaseLimitReset ResetPeriod { get; set; } = PurchaseLimitReset.Lifetime;
 }
 
 public class RewardCondition

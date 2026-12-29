@@ -13,7 +13,8 @@ namespace GameInventoryApi.Controllers;
 [Authorize]
 public class GameNotificationController(
     IGameNotificationService gameNotificationService,
-    IRolePermissionCache permissionCache) : ControllerBase
+    IRolePermissionCache permissionCache,
+    IRewardProgressService rewardProgressService) : ControllerBase
 {
     private readonly IGameNotificationService _gameNotificationService = gameNotificationService;
     private readonly IRolePermissionCache _permissionCache = permissionCache;
@@ -31,6 +32,7 @@ public class GameNotificationController(
         var playerId = GetPlayerId();
         if (playerId == null) return Unauthorized(new { message = "No PlayerId claim found in token. Please log in as a Player and authorize in Swagger." });
 
+        await rewardProgressService.RollOverAsync(playerId); // may send yesterday's unclaimed quest rewards
         var list = await _gameNotificationService.GetPlayerGameNotificationsAsync(playerId);
         var result = list.Select(n =>
         {
@@ -89,6 +91,29 @@ public class GameNotificationController(
             return NotFound(new { message = result.Message });
 
         return Ok(result);
+    }
+
+    // DELETE /api/game-notification/{id}
+    [HttpDelete("{id}")]
+    [Authorize(Roles = "Player")]
+    public async Task<IActionResult> Delete(string id)
+    {
+        var playerId = GetPlayerId();
+        if (playerId == null) return Unauthorized(new { message = "No PlayerId claim found in token." });
+
+        var error = await _gameNotificationService.DeleteAsync(playerId, id);
+        return error == null ? NoContent() : BadRequest(new { message = error });
+    }
+
+    // DELETE /api/game-notification/read — every read mail; unclaimed rewards stay
+    [HttpDelete("read")]
+    [Authorize(Roles = "Player")]
+    public async Task<IActionResult> DeleteRead()
+    {
+        var playerId = GetPlayerId();
+        if (playerId == null) return Unauthorized(new { message = "No PlayerId claim found in token." });
+
+        return Ok(new { deleted = await _gameNotificationService.DeleteReadAsync(playerId) });
     }
 
     // POST /api/game-notification (Admin broadcast or targeted player moderation warning)

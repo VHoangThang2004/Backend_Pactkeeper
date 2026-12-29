@@ -87,6 +87,9 @@ public class RewardRuleController : ControllerBase
     [RequirePermission("rewards.manage")]
     public async Task<ActionResult<RewardRuleDto>> Create([FromBody] CreateRewardRuleDto dto)
     {
+        var period = dto.ResetPeriod ?? PurchaseLimitReset.Lifetime;
+        if (PeriodError(period, dto.ActionType, dto.Reward) is { } error) return BadRequest(new { message = error });
+
         var rule = new RewardRule
         {
             Title = dto.Title ?? string.Empty,
@@ -97,6 +100,7 @@ public class RewardRuleController : ControllerBase
             TargetCount = dto.TargetCount,
             Reward = MapReward(dto.Reward),
             IsActive = true,
+            ResetPeriod = period,
         };
         var created = await _service.CreateAsync(rule);
         return CreatedAtAction(nameof(GetById), new { id = created.Id }, ToDto(created));
@@ -109,6 +113,10 @@ public class RewardRuleController : ControllerBase
     {
         var existing = await _service.GetByIdAsync(id);
         if (existing == null) return NotFound();
+
+        var period = dto.ResetPeriod ?? existing.ResetPeriod; // older admin panels do not send it
+        if (PeriodError(period, dto.ActionType, dto.Reward) is { } error) return BadRequest(new { message = error });
+        existing.ResetPeriod = period;
 
         if (!string.IsNullOrWhiteSpace(dto.Title))
             existing.Title = dto.Title.Trim();
@@ -170,8 +178,18 @@ public class RewardRuleController : ControllerBase
         new RewardDto(r.Reward.Type, r.Reward.DefinitionId, r.Reward.ClassId, r.Reward.Amount),
         r.IsActive,
         !string.IsNullOrWhiteSpace(r.Title) ? r.Title : BuildFallbackTitle(r),
-        r.Description ?? string.Empty
+        r.Description ?? string.Empty,
+        r.ResetPeriod,
+        QuestCycle.SecondsUntilReset(r.ResetPeriod, DateTime.UtcNow)
     );
+
+    // Unclaimed rewards of an old day go out by mail, and mails only carry gems. Finished chapters stay
+    // finished, so a repeating story quest would pay every day for nothing.
+    private static string? PeriodError(PurchaseLimitReset period, string actionType, RewardDto reward) =>
+        period == PurchaseLimitReset.Lifetime ? null
+        : reward.Type != RewardType.Gems ? "Daily and weekly quests can only give gems."
+        : actionType == "StoryProgress" ? "Story quests cannot be daily or weekly."
+        : null;
 
     private static string BuildFallbackTitle(RewardRule r)
     {

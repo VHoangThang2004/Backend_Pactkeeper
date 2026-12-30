@@ -273,21 +273,7 @@ public sealed class BackendTestServerFactory : IDisposable
                         };
                         options.Events = new JwtBearerEvents
                         {
-                            OnTokenValidated = async context =>
-                            {
-                                var playerId = context.Principal?.FindFirst("PlayerId")?.Value
-                                    ?? context.Principal?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-                                var versionClaim = context.Principal?.FindFirst("tv")?.Value;
-                                if (string.IsNullOrEmpty(playerId) || !int.TryParse(versionClaim, out var tokenVersion))
-                                {
-                                    context.Fail("session_invalid");
-                                    return;
-                                }
-
-                                var sessions = context.HttpContext.RequestServices.GetRequiredService<IUserSessionService>();
-                                if (!await sessions.IsCurrentSessionAsync(playerId, tokenVersion))
-                                    context.Fail("session_replaced");
-                            },
+                            OnTokenValidated = MatchServerToken.ValidateAsync,
                             OnChallenge = async context =>
                             {
                                 if (context.AuthenticateFailure?.Message != "session_replaced") return;

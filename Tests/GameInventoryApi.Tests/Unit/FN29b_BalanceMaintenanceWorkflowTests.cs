@@ -469,6 +469,7 @@ public class FN29b_BalanceMaintenanceWorkflowTests
         var matchmaker = new MatchmakingService(
             scopeFactoryMock.Object,
             Options.Create(new ServerConfig()),
+            Options.Create(new JwtSettings()),
             diagMock.Object,
             h.ServerState);
 

@@ -7,6 +7,7 @@ public class MatchmakingService : BackgroundService
 {
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ServerConfig _serverConfig;
+    private readonly JwtSettings _jwtSettings;
     private readonly ITechnicalDiagnosticsService _diagnosticsService;
     private readonly ServerState _serverState;
     private readonly HashSet<int> _activePorts = new();
@@ -14,11 +15,13 @@ public class MatchmakingService : BackgroundService
     public MatchmakingService(
         IServiceScopeFactory scopeFactory,
         IOptions<ServerConfig> serverConfig,
+        IOptions<JwtSettings> jwtSettings,
         ITechnicalDiagnosticsService diagnosticsService,
         ServerState serverState)
     {
         _scopeFactory = scopeFactory;
         _serverConfig = serverConfig.Value;
+        _jwtSettings = jwtSettings.Value;
         _diagnosticsService = diagnosticsService;
         _serverState = serverState;
     }
@@ -367,7 +370,7 @@ public class MatchmakingService : BackgroundService
             player1.PlayerId, player2.PlayerId,
             _serverConfig.ServerIp, port, "pvp", "MD_PVP_001");
 
-        int processId = SpawnServer(match.MatchId, port, "pvp", chapterId: 0, sceneId: 0);
+        int processId = SpawnServer(match, port, "pvp", chapterId: 0, sceneId: 0);
         if (processId <= 0)
         {
             // No server = nothing can ever report or end this match — drop it now instead of leaving a ghost.
@@ -439,7 +442,7 @@ public class MatchmakingService : BackgroundService
                     p1.PlayerId, bestOpponent.PlayerId,
                     _serverConfig.ServerIp, port, "ranked", "MD_PVP_001");
 
-                int processId = SpawnServer(match.MatchId, port, "ranked", chapterId: 0, sceneId: 0);
+                int processId = SpawnServer(match, port, "ranked", chapterId: 0, sceneId: 0);
                 if (processId <= 0)
                 {
                     await matchService.DeleteAsync(match.MatchId);
@@ -505,7 +508,7 @@ public class MatchmakingService : BackgroundService
             sceneId: sceneId
         );
 
-        int processId = SpawnServer(match.MatchId, port, "story", chapterId, sceneId);
+        int processId = SpawnServer(match, port, "story", chapterId, sceneId);
 
         if (processId <= 0)
         {
@@ -561,7 +564,7 @@ public class MatchmakingService : BackgroundService
             mapId: "MD_PVP_001"
         );
 
-        int processId = SpawnServer(match.MatchId, port, "friendly", chapterId: 0, sceneId: 0);
+        int processId = SpawnServer(match, port, "friendly", chapterId: 0, sceneId: 0);
 
         if (processId <= 0)
         {
@@ -582,16 +585,16 @@ public class MatchmakingService : BackgroundService
     // Shared Spawn Logic
     // -------------------------------------------------------
 
-    private int SpawnServer(string matchId, int port, string mode, int chapterId, int sceneId)
+    private int SpawnServer(MatchSession match, int port, string mode, int chapterId, int sceneId)
     {
         try
         {
-            string logPath = Path.Combine(_serverConfig.LocalPath, $"{matchId}.log");
+            string logPath = Path.Combine(_serverConfig.LocalPath, $"{match.MatchId}.log");
             Directory.CreateDirectory(_serverConfig.LocalPath);
 
             // Server reads -chapterId and -sceneId to know which scene to load:
             // C{chapterId}_S{sceneId}_Server  (story mode only — pvp ignores these)
-            var args = $"-server -matchId {matchId} -port {port} -mode {mode} " +
+            var args = $"-server -matchId {match.MatchId} -port {port} -mode {mode} " +
                        $"-chapterId {chapterId} -sceneId {sceneId} " +
                        $"-batchmode -nographics -logFile \"{logPath}\"";
 
@@ -602,6 +605,7 @@ public class MatchmakingService : BackgroundService
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
+            startInfo.Environment[MatchServerToken.EnvironmentVariable] = MatchServerToken.Create(match, _jwtSettings);
 
             var process = System.Diagnostics.Process.Start(startInfo);
             return process?.Id ?? -1;

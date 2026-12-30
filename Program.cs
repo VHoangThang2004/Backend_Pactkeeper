@@ -224,23 +224,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         };
         options.Events = new JwtBearerEvents
         {
-            OnTokenValidated = async context =>
-            {
-                var principal = context.Principal;
-                var playerId = principal?.FindFirst("PlayerId")?.Value
-                    ?? principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
-                var versionClaim = principal?.FindFirst("tv")?.Value;
-
-                if (string.IsNullOrEmpty(playerId) || !int.TryParse(versionClaim, out var tokenVersion))
-                {
-                    context.Fail("session_invalid");
-                    return;
-                }
-
-                var sessions = context.HttpContext.RequestServices.GetRequiredService<IUserSessionService>();
-                if (!await sessions.IsCurrentSessionAsync(playerId, tokenVersion))
-                    context.Fail("session_replaced");
-            },
+            OnTokenValidated = MatchServerToken.ValidateAsync,
             OnChallenge = async context =>
             {
                 if (context.AuthenticateFailure?.Message != "session_replaced") return;

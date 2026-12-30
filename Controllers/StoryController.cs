@@ -210,6 +210,10 @@ public class StoryController : ControllerBase
     public async Task<ActionResult<CurrentProgressDto>> BattleComplete(
         [FromBody] BattleCompleteDto dto)
     {
+        if (MatchServerToken.IsMatchToken(User) &&
+            !MatchServerToken.AllowsStoryBattle(User, dto.PlayerId, dto.ChapterId, dto.SceneId))
+            return Forbid();
+
         var current = await _storyService.GetCurrentAsync(dto.PlayerId);
         var currentScene = await _chapterConfigService.GetSceneAsync(
             current.ChapterId, current.SceneId);

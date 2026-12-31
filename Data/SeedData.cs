@@ -474,6 +474,12 @@ public static class SeedData
             {
                 await users.InsertOneAsync(new User { Username = "techsupport", PasswordHash = AdminSecurityHelper.HashPassword("admin123"), Role = "Technical Support", HasPassword = true });
             }
+            var removedLegacyServers = await users.DeleteManyAsync(
+                u => u.Username == "gameserver" || u.Role == "Server");
+            if (removedLegacyServers.DeletedCount > 0)
+            {
+                Console.WriteLine($"[Seed] Removed {removedLegacyServers.DeletedCount} legacy headless server account(s).");
+            }
             Console.WriteLine("[Seed] Users already seeded, ensured moderator and techsupport accounts.");
             await MigratePlaintextPasswordsAsync(users);
             return;
@@ -485,9 +491,6 @@ public static class SeedData
 
         var admin = new User { Username = "admin", PasswordHash = AdminSecurityHelper.HashPassword("admin123"), Role = "Admin", HasPassword = true };
         await users.InsertOneAsync(admin);
-
-        var server = new User { Username = "gameserver", PasswordHash = AdminSecurityHelper.HashPassword("server-secret-changeme"), Role = "Server", HasPassword = true };
-        await users.InsertOneAsync(server);
 
         var player1 = new User { Username = "player1", PasswordHash = AdminSecurityHelper.HashPassword("player123"), Role = "Player", HasPassword = true };
         await users.InsertOneAsync(player1);

@@ -117,7 +117,7 @@ public class AdminSecurityController : ControllerBase
     }
 
     [HttpPost("audit-logs")]
-    [Authorize(Roles = "Admin,Server,Moderator,Technical Support,Support")]
+    [Authorize(Roles = "Admin,Moderator,Technical Support,Support")]
     public async Task<IActionResult> CreateAuditLog([FromBody] CreateAdminAuditLogRequestDto dto)
     {
         var (actorUsername, actorRole) = GetActorIdentity();

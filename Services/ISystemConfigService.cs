@@ -25,7 +25,12 @@ public record PublicSystemConfigDto(
     bool EnableFriendlyMatches,
     bool EnableGachaSummons,
     bool EnableTopUpStore,
-    DateTime UpdatedAt
+    DateTime UpdatedAt,
+    string? ScheduledCycleId = null,
+    string? ScheduledMaintenanceTitle = null,
+    string? ScheduledMaintenanceMessage = null,
+    DateTime? ScheduledMaintenanceStartUtc = null,
+    DateTime? ScheduledMaintenanceEndUtc = null
 );
 
 public interface ISystemConfigService

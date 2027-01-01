@@ -557,6 +557,12 @@ public class MaintenanceWorkflowService : IMaintenanceWorkflowService
         cycle.CancelledAtUtc = now;
         await _cycleRepo.UpdateAsync(cycle.Id, cycle);
 
+        await SafeBroadcastLobbyAsync("OnMaintenanceCancelled", new
+        {
+            cycleId = cycle.Id,
+            cancelledAtUtc = now
+        });
+
         await RecordAuditAsync("CancelMaintenanceSchedule", cycle.Id, cycle.Title, actor,
             "Cancelled scheduled maintenance window before drain started.");
 

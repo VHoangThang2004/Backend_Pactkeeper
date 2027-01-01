@@ -1,4 +1,6 @@
 using GameInventoryApi.DTOs;
+using GameInventoryApi.Models;
+using GameInventoryApi.Repositories;
 using GameInventoryApi.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -12,13 +14,16 @@ public class SystemController : ControllerBase
 {
     private readonly IGameVersionService _gameVersionService;
     private readonly ISystemConfigService _systemConfigService;
+    private readonly IMongoRepository<MaintenanceCycle>? _maintenanceCycleRepo;
 
     public SystemController(
         IGameVersionService gameVersionService,
-        ISystemConfigService systemConfigService)
+        ISystemConfigService systemConfigService,
+        IMongoRepository<MaintenanceCycle>? maintenanceCycleRepo = null)
     {
         _gameVersionService = gameVersionService;
         _systemConfigService = systemConfigService;
+        _maintenanceCycleRepo = maintenanceCycleRepo;
     }
 
     /// <summary>
@@ -41,6 +46,16 @@ public class SystemController : ControllerBase
     public async Task<ActionResult<PublicSystemConfigDto>> GetPublicConfig()
     {
         var cfg = await _systemConfigService.GetConfigAsync();
+        MaintenanceCycle? scheduled = null;
+        if (_maintenanceCycleRepo != null)
+        {
+            var cycles = await _maintenanceCycleRepo.GetAllAsync();
+            scheduled = cycles
+                .Where(c => string.Equals(c.Status, "SCHEDULED", StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(c => c.CreatedAtUtc)
+                .FirstOrDefault();
+        }
+
         return Ok(new PublicSystemConfigDto(
             cfg.MaintenanceMode,
             cfg.MaintenanceTitle,
@@ -50,6 +65,11 @@ public class SystemController : ControllerBase
             cfg.EnableFriendlyMatches,
             cfg.EnableGachaSummons,
             cfg.EnableTopUpStore,
-            cfg.UpdatedAt));
+            cfg.UpdatedAt,
+            scheduled?.Id,
+            scheduled?.Title,
+            scheduled?.NoticeMessage,
+            scheduled?.ScheduledStartUtc,
+            scheduled?.ScheduledEndUtc));
     }
 }

@@ -1,6 +1,7 @@
 using GameInventoryApi.DTOs;
 using GameInventoryApi.Models;
 using GameInventoryApi.Services;
+using GameInventoryApi.Utils;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -9,6 +10,7 @@ namespace GameInventoryApi.Controllers;
 [ApiController]
 [Route("api/admin")]
 [Authorize]
+[SkipClientVersionGate]
 public class AdminController : ControllerBase
 {
     private readonly IMatchSessionService _matchSessionService;

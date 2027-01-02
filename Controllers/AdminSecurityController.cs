@@ -2,6 +2,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using GameInventoryApi.DTOs;
 using GameInventoryApi.Services;
+using GameInventoryApi.Utils;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
@@ -11,6 +12,7 @@ namespace GameInventoryApi.Controllers;
 [ApiController]
 [Route("api/admin")]
 [Authorize(Roles = "Admin")]
+[SkipClientVersionGate]
 public class AdminSecurityController : ControllerBase
 {
     private readonly IAdminSecurityService _securityService;

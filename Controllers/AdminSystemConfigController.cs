@@ -3,6 +3,7 @@ using System.Net.NetworkInformation;
 using System.Security.Claims;
 using GameInventoryApi.Models;
 using GameInventoryApi.Services;
+using GameInventoryApi.Utils;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 
@@ -12,6 +13,7 @@ public record SetGamePortLockRequestDto(bool Locked, string? Rationale = null);
 
 [ApiController]
 [Route("api/admin/system-config")]
+[SkipClientVersionGate]
 public class AdminSystemConfigController : ControllerBase
 {
     private readonly ISystemConfigService _systemConfigService;

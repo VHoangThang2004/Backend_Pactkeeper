@@ -2,6 +2,7 @@ using GameInventoryApi.DTOs;
 using GameInventoryApi.Models;
 using GameInventoryApi.Repositories;
 using GameInventoryApi.Services;
+using GameInventoryApi.Utils;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -10,6 +11,7 @@ namespace GameInventoryApi.Controllers;
 [ApiController]
 [Route("api/[controller]")]
 [AllowAnonymous]
+[SkipClientVersionGate]
 public class SystemController : ControllerBase
 {
     private readonly IGameVersionService _gameVersionService;
@@ -36,6 +38,22 @@ public class SystemController : ControllerBase
     {
         var version = await _gameVersionService.GetVersionConfigAsync();
         return Ok(version);
+    }
+
+    /// <summary>
+    /// GET /api/system/version/check?clientVersion=0.917
+    /// Public bootstrap endpoint for game clients to verify version compatibility before login.
+    /// Accepts clientVersion via query parameter or falls back to the X-Client-Version header.
+    /// </summary>
+    [HttpGet("version/check")]
+    public async Task<ActionResult<VersionCheckResultDto>> CheckVersion([FromQuery] string? clientVersion)
+    {
+        string? resolvedVersion = !string.IsNullOrWhiteSpace(clientVersion)
+            ? clientVersion
+            : Request.Headers[VersionConstants.HeaderName].FirstOrDefault();
+
+        var result = await _gameVersionService.CheckClientVersionAsync(resolvedVersion);
+        return Ok(result);
     }
 
     /// <summary>

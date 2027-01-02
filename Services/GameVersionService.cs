@@ -2,6 +2,7 @@ using GameInventoryApi.Data;
 using GameInventoryApi.DTOs;
 using GameInventoryApi.Models;
 using GameInventoryApi.Repositories;
+using GameInventoryApi.Utils;
 
 namespace GameInventoryApi.Services;
 
@@ -43,6 +44,76 @@ public class GameVersionService : IGameVersionService
         }
 
         return ToDto(config);
+    }
+
+    public async Task<VersionCheckResultDto> CheckClientVersionAsync(string? clientVersion)
+    {
+        var config = await GetVersionConfigAsync();
+        var checkedAtUtc = DateTime.UtcNow;
+
+        if (!VersionComparer.TryNormalize(clientVersion, out string normalizedClient, out int[] clientParts))
+        {
+            return new VersionCheckResultDto
+            {
+                Allowed = false,
+                ForceUpdate = true,
+                UpdateAvailable = true,
+                Status = VersionConstants.Statuses.InvalidClientVersion,
+                ClientVersion = clientVersion?.Trim() ?? string.Empty,
+                LatestVersion = config.LatestVersion,
+                MinSupportedVersion = config.MinSupportedVersion,
+                DownloadUrl = config.DownloadUrl,
+                PatchNotes = config.PatchNotes,
+                CheckedAtUtc = checkedAtUtc
+            };
+        }
+
+        bool belowMin = VersionComparer.TryNormalize(config.MinSupportedVersion, out _, out int[] minParts)
+            && VersionComparer.Compare(clientParts, minParts) < 0;
+
+        bool belowLatest = VersionComparer.TryNormalize(config.LatestVersion, out _, out int[] latestParts)
+            && VersionComparer.Compare(clientParts, latestParts) < 0;
+
+        string status;
+        bool allowed;
+        bool forceUpdate;
+        bool updateAvailable;
+
+        if (belowMin)
+        {
+            status = VersionConstants.Statuses.UpdateRequired;
+            allowed = false;
+            forceUpdate = true;
+            updateAvailable = true;
+        }
+        else if (belowLatest)
+        {
+            status = VersionConstants.Statuses.UpdateAvailable;
+            allowed = true;
+            forceUpdate = false;
+            updateAvailable = true;
+        }
+        else
+        {
+            status = VersionConstants.Statuses.UpToDate;
+            allowed = true;
+            forceUpdate = false;
+            updateAvailable = false;
+        }
+
+        return new VersionCheckResultDto
+        {
+            Allowed = allowed,
+            ForceUpdate = forceUpdate,
+            UpdateAvailable = updateAvailable,
+            Status = status,
+            ClientVersion = normalizedClient,
+            LatestVersion = config.LatestVersion,
+            MinSupportedVersion = config.MinSupportedVersion,
+            DownloadUrl = config.DownloadUrl,
+            PatchNotes = config.PatchNotes,
+            CheckedAtUtc = checkedAtUtc
+        };
     }
 
     public async Task<GameVersionDto> UpdateVersionConfigAsync(UpdateGameVersionDto dto, string? adminUsername)

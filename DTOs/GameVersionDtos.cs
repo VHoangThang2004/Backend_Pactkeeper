@@ -24,3 +24,17 @@ public class UpdateGameVersionDto
     public string? PatchNotes { get; set; }
     public bool SnapshotPreviousVersion { get; set; } = true;
 }
+
+public class VersionCheckResultDto
+{
+    public bool Allowed { get; set; }
+    public bool ForceUpdate { get; set; }
+    public bool UpdateAvailable { get; set; }
+    public string Status { get; set; } = string.Empty;
+    public string ClientVersion { get; set; } = string.Empty;
+    public string LatestVersion { get; set; } = string.Empty;
+    public string MinSupportedVersion { get; set; } = string.Empty;
+    public string DownloadUrl { get; set; } = string.Empty;
+    public string PatchNotes { get; set; } = string.Empty;
+    public DateTime CheckedAtUtc { get; set; } = DateTime.UtcNow;
+}

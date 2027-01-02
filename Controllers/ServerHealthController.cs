@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using GameInventoryApi.Services;
+using GameInventoryApi.Utils;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MongoDB.Bson;
@@ -12,6 +13,7 @@ namespace GameInventoryApi.Controllers;
 [ApiController]
 [Route("api/admin/server-health")]
 [RequirePermission("dashboard.view")]
+[SkipClientVersionGate]
 public class ServerHealthController : ControllerBase
 {
     private const int SampleMs = 500;

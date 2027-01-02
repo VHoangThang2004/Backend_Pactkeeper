@@ -2,12 +2,14 @@ using System.Security.Claims;
 using GameInventoryApi.DTOs;
 using GameInventoryApi.Models;
 using GameInventoryApi.Services;
+using GameInventoryApi.Utils;
 using Microsoft.AspNetCore.Mvc;
 
 namespace GameInventoryApi.Controllers;
 
 [ApiController]
 [Route("api/admin/maintenance")]
+[SkipClientVersionGate]
 public class MaintenanceController : ControllerBase
 {
     private readonly IMaintenanceWorkflowService _workflowService;

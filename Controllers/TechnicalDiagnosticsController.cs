@@ -1,5 +1,6 @@
 using GameInventoryApi.Models;
 using GameInventoryApi.Services;
+using GameInventoryApi.Utils;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -8,6 +9,7 @@ namespace GameInventoryApi.Controllers;
 [ApiController]
 [Route("api/admin/diagnostics")]
 [RequirePermission("dashboard.view")]
+[SkipClientVersionGate]
 public class TechnicalDiagnosticsController : ControllerBase
 {
     private readonly ITechnicalDiagnosticsService _diagnosticsService;

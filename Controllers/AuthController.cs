@@ -1,6 +1,7 @@
 using GameInventoryApi.DTOs;
 using GameInventoryApi.Hubs;
 using GameInventoryApi.Services;
+using GameInventoryApi.Utils;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -98,6 +99,7 @@ public class AuthController : ControllerBase
 
     [HttpPost("change-password")]
     [Authorize]
+    [SkipClientVersionGate]
     public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordDto dto)
     {
         var userId = GetAuthenticatedUserId();
@@ -118,6 +120,7 @@ public class AuthController : ControllerBase
 
     [HttpPost("logout")]
     [Authorize]
+    [SkipClientVersionGate]
     public async Task<IActionResult> Logout()
     {
         var userId = GetAuthenticatedUserId() ?? string.Empty;
@@ -224,6 +227,7 @@ public class AuthController : ControllerBase
 
     // GET /api/auth/google-callback
     [HttpGet("google-callback")]
+    [SkipClientVersionGate]
     public async Task<IActionResult> GoogleCallback(
         [FromQuery] string? code = null,
         [FromQuery] string? error = null,

@@ -9,6 +9,7 @@ using GameInventoryApi.Hubs;
 using GameInventoryApi.Models;
 using GameInventoryApi.Repositories;
 using GameInventoryApi.Services;
+using GameInventoryApi.Utils;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
@@ -300,49 +301,8 @@ public sealed class BackendTestServerFactory : IDisposable
                 app.UseRouting();
                 app.UseAuthentication();
                 app.UseAuthorization();
-                // Mirror Program.cs backward-compatible 426 client version gate
-                app.Use(async (context, next) =>
-                {
-                    var clientVersionRaw = context.Request.Headers["X-Client-Version"].FirstOrDefault()?.Trim();
-                    if (!string.IsNullOrEmpty(clientVersionRaw))
-                    {
-                        var path = context.Request.Path.Value ?? string.Empty;
-                        bool isBypassPath =
-                            path.StartsWith("/api/system", StringComparison.OrdinalIgnoreCase) ||
-                            path.StartsWith("/api/admin", StringComparison.OrdinalIgnoreCase) ||
-                            path.StartsWith("/api/auth", StringComparison.OrdinalIgnoreCase) ||
-                            path.StartsWith("/swagger", StringComparison.OrdinalIgnoreCase) ||
-                            path.StartsWith("/hubs", StringComparison.OrdinalIgnoreCase);
-
-                        bool isStaffOrServer = context.User?.Identity?.IsAuthenticated == true &&
-                            !string.Equals(
-                                AdminSecurityHelper.NormalizeRoleName(context.User.FindFirst(ClaimTypes.Role)?.Value ?? "Player"),
-                                "Player",
-                                StringComparison.OrdinalIgnoreCase);
-
-                        if (!isBypassPath && !isStaffOrServer)
-                        {
-                            var versionSvc = context.RequestServices.GetRequiredService<IGameVersionService>();
-                            var cfg = await versionSvc.GetVersionConfigAsync();
-                            if (!string.IsNullOrWhiteSpace(cfg.MinSupportedVersion) &&
-                                CompareVersionStrings(clientVersionRaw, cfg.MinSupportedVersion) < 0)
-                            {
-                                context.Response.StatusCode = StatusCodes.Status426UpgradeRequired;
-                                context.Response.ContentType = "application/json";
-                                await context.Response.WriteAsJsonAsync(new
-                                {
-                                    code = "client_update_required",
-                                    message = "A newer version of PactKeeper is required to play.",
-                                    minSupportedVersion = cfg.MinSupportedVersion,
-                                    latestVersion = cfg.LatestVersion,
-                                    downloadUrl = cfg.DownloadUrl
-                                });
-                                return;
-                            }
-                        }
-                    }
-                    await next();
-                });
+                // Shared 426 client version gate middleware (same implementation as Program.cs)
+                app.UseClientVersionGate();
                 app.UseEndpoints(endpoints => endpoints.MapControllers());
             });
 
@@ -393,20 +353,6 @@ public sealed class BackendTestServerFactory : IDisposable
         for (int i = 1; i <= 5; i++)
             ch1Scenes.Add(new SceneConfig { SceneId = i, Type = SceneType.Battle, MapId = $"MD_PVE_C1S{i}", AutoResume = false, AutoAdvance = true });
         ChapterConfigs.CreateAsync(new ChapterConfig { ChapterId = 1, Title = "Chapter 1 - The First March", Scenes = ch1Scenes }).Wait();
-    }
-
-    private static int CompareVersionStrings(string left, string right)
-    {
-        var lParts = left.Trim().TrimStart('v', 'V').Split('.');
-        var rParts = right.Trim().TrimStart('v', 'V').Split('.');
-        int len = Math.Max(lParts.Length, rParts.Length);
-        for (int i = 0; i < len; i++)
-        {
-            int lv = i < lParts.Length && int.TryParse(lParts[i], out var lp) ? lp : 0;
-            int rv = i < rParts.Length && int.TryParse(rParts[i], out var rp) ? rp : 0;
-            if (lv != rv) return lv.CompareTo(rv);
-        }
-        return 0;
     }
 
     public HttpClient CreateAuthenticatedClient(string userId, string username, string role, string? playerId = null)
